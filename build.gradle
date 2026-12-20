@@ -5,15 +5,23 @@ plugins {
 }
 
 group = 'eu.xap3y'
-version = '1.5.4'
-def baseCoordinates = "ConnectFour"
+
+def nexusHost = System.getenv('NEXUS_HOST') ?: findProperty('nexusHost')
 
 repositories {
     mavenCentral()
     //mavenLocal()
+    if (nexusHost) {
+        maven {
+            name = 'minecoreThirdparty'
+            url = "${nexusHost}/repository/thirdparty/"
+            content { includeGroup 'org.incendo' }
+        }
+    }
     maven {
         name = "papermc-repo"
         url = "https://repo.papermc.io/repository/maven-public/"
+        content { excludeVersionByRegex 'org\\.incendo', '.*', '.*-SNAPSHOT' }
     }
 
     maven {
@@ -25,19 +33,30 @@ repositories {
     }
 }
 
-dependencies {
-    compileOnly "io.papermc.paper:paper-api:1.20.4-R0.1-SNAPSHOT"
-    implementation 'org.incendo:cloud-annotations:2.1.0'
-    implementation 'org.incendo:cloud-paper:2.0.1'
-    implementation 'eu.xap3y:xagui:1.6.1'
-    implementation 'com.github.cryptomorin:XSeries:13.5.1'
+def resolvedCloudPaperVersion = cloudPaperFallbackVersion
+if (nexusHost) {
+    try {
+        configurations.detachedConfiguration(dependencies.create("org.incendo:cloud-paper:${cloudPaperVersion}")).resolve()
+        resolvedCloudPaperVersion = cloudPaperVersion
+    } catch (Exception e) {
+        logger.warn("cloud-paper ${cloudPaperVersion} unavailable, using ${cloudPaperFallbackVersion}")
+    }
+}
+logger.lifecycle("Using cloud-paper ${resolvedCloudPaperVersion}")
 
-    compileOnly 'me.clip:placeholderapi:2.11.6'
-    compileOnly 'com.github.MilkBowl:VaultAPI:1.7.1'
-    implementation 'org.bstats:bstats-bukkit:3.1.0'
+dependencies {
+    compileOnly "io.papermc.paper:paper-api:${paperApiVersion}"
+    implementation "org.incendo:cloud-annotations:${cloudAnnotationsVersion}"
+    implementation "org.incendo:cloud-paper:${resolvedCloudPaperVersion}"
+    implementation "eu.xap3y:xagui:${xaGuiVersion}"
+    implementation "com.github.cryptomorin:XSeries:${xSeriesVersion}"
+
+    compileOnly "me.clip:placeholderapi:${papiVersion}"
+    compileOnly "com.github.MilkBowl:VaultAPI:${vaultApiVersion}"
+    implementation "org.bstats:bstats-bukkit:${bStatsVersion}"
 }
 
-def targetJavaVersion = 17
+def targetJavaVersion = javaVersion as int
 java {
     def javaVersion = JavaVersion.toVersion(targetJavaVersion)
     sourceCompatibility = javaVersion
