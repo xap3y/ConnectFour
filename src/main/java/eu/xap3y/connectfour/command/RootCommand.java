@@ -1,9 +1,10 @@
 package eu.xap3y.connectfour.command;
 
 import eu.xap3y.connectfour.ConnectFour;
-import eu.xap3y.connectfour.adapter.PaperAdapter;
+import eu.xap3y.connectfour.api.model.ConfigModel;
 import eu.xap3y.connectfour.api.model.PlayerStatModel;
 import eu.xap3y.connectfour.api.model.StaticItems;
+import eu.xap3y.connectfour.manager.ComputerPlayer.Difficulty;
 import eu.xap3y.connectfour.manager.LangManager;
 import eu.xap3y.connectfour.service.Texter;
 import org.bukkit.OfflinePlayer;
@@ -30,22 +31,34 @@ public class RootCommand {
         if (entry == null) entry = " &9&l➢ &7{command} &8- &f{description}";
 
         Map<String, String> commandMap = new LinkedHashMap<>();
-        commandMap.put("/c4 stats [player]", Optional.ofNullable(LangManager.getString("help.descriptions.stats")).orElse("View stats"));
-        commandMap.put("/c4 leaderboard", Optional.ofNullable(LangManager.getString("help.descriptions.leaderboard")).orElse("View leaderboard"));
-        commandMap.put("/c4 invite <player>", Optional.ofNullable(LangManager.getString("help.descriptions.invite")).orElse("Invite a player"));
-        commandMap.put("/c4 accept <player>", Optional.ofNullable(LangManager.getString("help.descriptions.accept")).orElse("Accept an invite"));
-        commandMap.put("/c4 reject <player>", Optional.ofNullable(LangManager.getString("help.descriptions.reject")).orElse("Reject an invite"));
+        commandMap.put(LangManager.usage("/c4 stats [player]"), Optional.ofNullable(LangManager.getString("help.descriptions.stats")).orElse("View stats"));
+        commandMap.put(LangManager.usage("/c4 leaderboard"), Optional.ofNullable(LangManager.getString("help.descriptions.leaderboard")).orElse("View leaderboard"));
+        commandMap.put(LangManager.usage("/c4 invite <player>"), Optional.ofNullable(LangManager.getString("help.descriptions.invite")).orElse("Invite a player"));
+        if (ConnectFour.getConfigModel().isHookVault() && ConnectFour.getInstance().getEconomy() != null) {
+            commandMap.put(LangManager.usage("/c4 bet <player> <amount>"), Optional.ofNullable(LangManager.getString("help.descriptions.bet")).orElse("Play for money"));
+        }
+        ConfigModel config = ConnectFour.getConfigModel();
+        if (config.isQueue()) commandMap.put("/c4 play", LangManager.getString("help.descriptions.play"));
+        if (config.isComputer()) commandMap.put(LangManager.usage("/c4 computer [difficulty]"), LangManager.getString("help.descriptions.computer"));
+        commandMap.put(LangManager.usage("/c4 accept <player>"), Optional.ofNullable(LangManager.getString("help.descriptions.accept")).orElse("Accept an invite"));
+        commandMap.put(LangManager.usage("/c4 reject <player>"), Optional.ofNullable(LangManager.getString("help.descriptions.reject")).orElse("Reject an invite"));
+
+        if (config.isInviteBlocking()) {
+            commandMap.put("/c4 toggle", LangManager.getString("help.descriptions.toggle"));
+            commandMap.put(LangManager.usage("/c4 block <player>"), LangManager.getString("help.descriptions.block"));
+            commandMap.put(LangManager.usage("/c4 unblock <player>"), LangManager.getString("help.descriptions.unblock"));
+        }
 
         Map<String, String> adminCommandMap = new LinkedHashMap<>();
-        adminCommandMap.put("/c4 reload", Optional.ofNullable(LangManager.getString("help.descriptions.reload")).orElse("Reload the config"));
+        adminCommandMap.put(LangManager.usage("/c4 reload"), Optional.ofNullable(LangManager.getString("help.descriptions.reload")).orElse("Reload the config"));
 
         for (Map.Entry<String, String> e : commandMap.entrySet()) {
-            list.add(entry.replace("{command}", e.getKey()).replace("{description}", e.getValue()));
+            list.add(entry.replace("{command}", e.getKey()).replace("{description}", String.valueOf(e.getValue())));
         }
 
         if (sender.isOp() || sender.hasPermission("connectfour.*") || sender.hasPermission("connectfour.admin")) {
             for (Map.Entry<String, String> e : adminCommandMap.entrySet()) {
-                list.add(entry.replace("{command}", e.getKey()).replace("{description}", e.getValue()));
+                list.add(entry.replace("{command}", e.getKey()).replace("{description}", String.valueOf(e.getValue())));
             }
         }
 
@@ -68,7 +81,7 @@ public class RootCommand {
     @CommandDescription("Connect Four stats command")
     public void stats(CommandSender sender, @Argument("player") OfflinePlayer player) {
         if (player == null && !(sender instanceof Player)) {
-            ConnectFour.getTexter().response(sender, LangManager.getStringPrefixed("wrong_usage", mapOf("usage", "/c4 stats <player>")), true, false);
+            ConnectFour.getTexter().response(sender, LangManager.getStringPrefixed("wrong_usage", mapOf("usage", LangManager.usage("/c4 stats <player>"))), true, false);
             return;
         }
 
@@ -101,7 +114,7 @@ public class RootCommand {
 
         int finalWinRate = winRate;
         int finalBetRate = betRate;
-        Map<String, String> placeholders = new HashMap<>() {{
+        Map<String, String> placeholders = new HashMap<String, String>() {{
             put("wins", Integer.toString(wins));
             put("losses", Integer.toString(losses));
             put("draws", Integer.toString(draws));
@@ -154,7 +167,7 @@ public class RootCommand {
             @Argument("bet") @Range(min = "0") Integer bet
     ) {
         if (bet == null) {
-            ConnectFour.getTexter().response(sender, LangManager.getStringPrefixed("wrong_usage", mapOf("usage", "/c4 bet <player> <amount>")), true, false);
+            ConnectFour.getTexter().response(sender, LangManager.getStringPrefixed("wrong_usage", mapOf("usage", LangManager.usage("/c4 bet <player> <amount>"))), true, false);
             return;
         }
         inviteProcess(sender, player, bet);
@@ -167,7 +180,7 @@ public class RootCommand {
             ConnectFour.getTexter().response(sender, LangManager.getStringPrefixed("only_player"), true, false);
             return;
         } else if (player == null) {
-            ConnectFour.getTexter().response(sender, LangManager.getStringPrefixed("wrong_usage", mapOf("usage", "/c4 accept <player>")), true, false);
+            ConnectFour.getTexter().response(sender, LangManager.getStringPrefixed("wrong_usage", mapOf("usage", LangManager.usage("/c4 accept <player>"))), true, false);
             return;
         } else if (player.getUniqueId().equals(((Player) sender).getUniqueId())) {
             ConnectFour.getTexter().response(sender, LangManager.getStringPrefixed("self_accept_err"), true, false);
@@ -190,7 +203,7 @@ public class RootCommand {
             ConnectFour.getTexter().response(sender, LangManager.getStringPrefixed("only_player"), true, false);
             return;
         } else if (player == null) {
-            ConnectFour.getTexter().response(sender, LangManager.getStringPrefixed("wrong_usage", mapOf("usage", "/c4 reject <player>")), true, false);
+            ConnectFour.getTexter().response(sender, LangManager.getStringPrefixed("wrong_usage", mapOf("usage", LangManager.usage("/c4 reject <player>"))), true, false);
             return;
         } else if (player.getUniqueId().equals(((Player) sender).getUniqueId())) {
             ConnectFour.getTexter().response(sender, LangManager.getStringPrefixed("self_reject_err"), true, false);
@@ -266,13 +279,92 @@ public class RootCommand {
     @Permission(value = {"connectfour.*", "connectfour.reload"}, mode = Permission.Mode.ANY_OF)
     public void reload(CommandSender sender) {
         ConnectFour.getConfigLoader().reload();
-        LangManager.reload();
         ConnectFour.getTexter().response(sender, LangManager.getStringPrefixed("config_reload"), true, false);
 
-        if (ConnectFour.isPaper) {
-            StaticItems.redPane = PaperAdapter.setName(StaticItems.redPane, LangManager.getString("gui.red") != null ? LangManager.getString("gui.red") : "&cRed");
-            StaticItems.yellowPane = PaperAdapter.setName(StaticItems.yellowPane, LangManager.getString("gui.yellow") != null ? LangManager.getString("gui.yellow") : "&eYellow");
+        StaticItems.updateNames();
+    }
+
+    @Command("connectfour|cf|c4 play")
+    @CommandDescription("Connect Four queue command")
+    public void play(CommandSender sender) {
+        if (!checkFeature(sender, ConnectFour.getConfigModel().isQueue())) return;
+        ConnectFour.getInviteManager().toggleQueue((Player) sender);
+    }
+
+    @Command("connectfour|cf|c4 computer [difficulty]")
+    @CommandDescription("Connect Four play against the computer command")
+    public void computer(CommandSender sender, @Argument("difficulty") Difficulty difficulty) {
+        if (!checkFeature(sender, ConnectFour.getConfigModel().isComputer())) return;
+        ConnectFour.getInviteManager().startComputerGame((Player) sender, difficulty == null ? Difficulty.NORMAL : difficulty);
+    }
+
+    @Command("connectfour|cf|c4 toggle")
+    @CommandDescription("Connect Four turn invites on or off command")
+    public void toggle(CommandSender sender) {
+        if (!(sender instanceof Player)) {
+            respond(sender, "only_player");
+            return;
         }
+        if (!ConnectFour.getConfigModel().isInviteBlocking()) {
+            respond(sender, "feature_disabled");
+            return;
+        }
+        UUID id = ((Player) sender).getUniqueId();
+        boolean off = !ConnectFour.getConfigLoader().isInvitesOff(id);
+        ConnectFour.getConfigLoader().setInvitesOff(id, off);
+        respond(sender, off ? "invites_off" : "invites_on");
+    }
+
+    @Command("connectfour|cf|c4 block [player]")
+    @CommandDescription("Connect Four block invites from a player command")
+    public void block(CommandSender sender, @Argument("player") OfflinePlayer player) {
+        setBlocked(sender, player, true);
+    }
+
+    @Command("connectfour|cf|c4 unblock [player]")
+    @CommandDescription("Connect Four unblock a player command")
+    public void unblock(CommandSender sender, @Argument("player") OfflinePlayer player) {
+        setBlocked(sender, player, false);
+    }
+
+    private void setBlocked(CommandSender sender, OfflinePlayer target, boolean block) {
+        if (!(sender instanceof Player)) {
+            respond(sender, "only_player");
+            return;
+        }
+        if (!ConnectFour.getConfigModel().isInviteBlocking()) {
+            respond(sender, "feature_disabled");
+            return;
+        }
+        if (target == null) {
+            ConnectFour.getTexter().response(sender, LangManager.getStringPrefixed("wrong_usage",
+                    mapOf("usage", LangManager.usage(block ? "/c4 block <player>" : "/c4 unblock <player>"))), true, false);
+            return;
+        }
+        Player player = (Player) sender;
+        if (target.getUniqueId().equals(player.getUniqueId())) {
+            respond(sender, "block_self_err");
+            return;
+        }
+        boolean changed = ConnectFour.getConfigLoader().setBlocked(player.getUniqueId(), target.getUniqueId(), block);
+        String message = block ? (changed ? "player_blocked" : "already_blocked") : (changed ? "player_unblocked" : "not_blocked");
+        ConnectFour.getTexter().response(sender, LangManager.getStringPrefixed(message, mapOf("player", String.valueOf(target.getName()))), true, false);
+
+        Player inviter = target.getPlayer();
+        if (block && inviter != null) ConnectFour.getInviteManager().reject(player, inviter);
+    }
+
+    /** Checks things that all commands which start a game without an invite need. */
+    private boolean checkFeature(CommandSender sender, boolean enabled) {
+        if (!(sender instanceof Player)) respond(sender, "only_player");
+        else if (!enabled) respond(sender, "feature_disabled");
+        else if (ConnectFour.getGameManager().isPlaying((Player) sender)) respond(sender, "self_already_playing");
+        else return true;
+        return false;
+    }
+
+    private static void respond(CommandSender sender, String path) {
+        ConnectFour.getTexter().response(sender, LangManager.getStringPrefixed(path), true, false);
     }
 
     private static Map<String, String> mapOf(String k1, String v1) {
@@ -328,11 +420,13 @@ public class RootCommand {
             Player player,
             Integer bet
     ) {
-        if (!(sender instanceof Player p0)) {
+        if (!(sender instanceof Player)) {
             ConnectFour.getTexter().response(sender, LangManager.getStringPrefixed("only_player"), true, false);
             return;
-        } else if (player == null) {
-            ConnectFour.getTexter().response(sender, LangManager.getStringPrefixed("wrong_usage", mapOf("usage", "/c4 invite <player>")), true, false);
+        }
+        Player p0 = (Player) sender;
+        if (player == null) {
+            ConnectFour.getTexter().response(sender, LangManager.getStringPrefixed("wrong_usage", mapOf("usage", LangManager.usage("/c4 invite <player>"))), true, false);
             return;
         } else if (player.equals(sender)) {
             ConnectFour.getTexter().response(sender, LangManager.getStringPrefixed("invite_self_err"), true, false);
@@ -348,9 +442,12 @@ public class RootCommand {
             return;
         }
 
+        // An invite to somebody who already invited the sender accepts that invite
+        if (!ConnectFour.getInviteManager().isInvitedBy(player, p0) && !ConnectFour.getInviteManager().checkInviteAllowed(p0, player)) return;
+
         if (bet != null) {
             if (!ConnectFour.getConfigModel().isHookVault() || ConnectFour.getInstance().getEconomy() == null) {
-                ConnectFour.getTexter().response(sender, "&cBetting is disabled!", true, true);
+                respond(sender, "betting_disabled");
                 return;
             }
             if (ConnectFour.getInstance().getEconomy().getBalance(p0) < bet) {

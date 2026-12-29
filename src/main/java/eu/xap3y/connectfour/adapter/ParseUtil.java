@@ -5,9 +5,10 @@ import net.kyori.adventure.text.format.TextDecoration;
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.Map;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public final class ParseUtil {
@@ -22,7 +23,6 @@ public final class ParseUtil {
         FORMAT_TAGS.put('n', "underlined");
         FORMAT_TAGS.put('m', "strikethrough");
         FORMAT_TAGS.put('k', "obfuscated");
-        FORMAT_TAGS.put('r', "reset");
     }
 
     // Legacy color codes (&0..&f) to MiniMessage names
@@ -46,8 +46,7 @@ public final class ParseUtil {
         COLOR_TAGS.put('f', "white");
     }
 
-    // Regex for hash hex form: &#RRGGBB
-    private static final Pattern HASH_HEX = Pattern.compile("(?i)&#([0-9a-f]{6})");
+    private static final Pattern HEX = Pattern.compile("[0-9a-fA-F]{6}");
     // General tag presence check (quick heuristic)
     private static final Pattern ANY_TAG = Pattern.compile("<[^>]+>");
 
@@ -61,17 +60,10 @@ public final class ParseUtil {
         // 1. Normalize section sign to ampersands
         String normalized = input.replace('§', '&');
 
-        // 2. Convert nibble hex (&x&F&F&0&0&0&A) -> <#FF000A>
-        normalized = convertNibbleHex(normalized);
-
-        // 3. Convert hash hex (&#FF00AA) -> <#FF00AA>
-        normalized = convertHashHex(normalized);
-
-        // 4. Convert legacy color and format codes to MiniMessage tags
-        // (We do this unconditionally so mixed inputs unify.)
+        // 2. Convert &a, &l, &#FF00AA and &x&F&F&0&0&A&A to MiniMessage tags
         normalized = convertLegacyCodesToTags(normalized);
 
-        // 5. Optional small cleanup: remove duplicate immediately consecutive formatting tags
+        // 3. Optional small cleanup: remove duplicate immediately consecutive formatting tags
         normalized = deduplicateAdjacentTags(normalized);
 
         boolean hasMiniTags = ANY_TAG.matcher(normalized).find();
@@ -89,45 +81,9 @@ public final class ParseUtil {
             component = LegacyComponentSerializer.legacyAmpersand().deserialize(normalized);
         }
 
-        // 6. Force non-italic unless explicitly set
+        // 4. Force non-italic unless explicitly set
         component = component.decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE);
         return component;
-    }
-
-    private static String convertHashHex(String s) {
-        Matcher m = HASH_HEX.matcher(s);
-        StringBuffer sb = new StringBuffer();
-        while (m.find()) {
-            String hex = m.group(1).toUpperCase();
-            m.appendReplacement(sb, "<#" + hex + ">");
-        }
-        m.appendTail(sb);
-        return sb.toString();
-    }
-
-    // Convert &x&R&R&G&G&B&B sequences to <#RRGGBB>
-    private static String convertNibbleHex(String s) {
-        StringBuilder out = new StringBuilder(s.length());
-        int i = 0;
-        while (i < s.length()) {
-            if (i + 13 < s.length()
-                    && s.charAt(i) == '&'
-                    && (s.charAt(i + 1) == 'x' || s.charAt(i + 1) == 'X')
-                    && isNibbleSequence(s, i)) {
-
-                // Extract digits positions: i+3,5,7,9,11,13
-                StringBuilder hex = new StringBuilder(6);
-                for (int off = 3; off <= 13; off += 2) {
-                    hex.append(s.charAt(i + off));
-                }
-                out.append("<#").append(hex.toString().toUpperCase()).append(">");
-                i += 14;
-            } else {
-                out.append(s.charAt(i));
-                i++;
-            }
-        }
-        return out.toString();
     }
 
     private static boolean isNibbleSequence(String s, int start) {
@@ -152,29 +108,49 @@ public final class ParseUtil {
     // Convert all & codes (legacy) into MiniMessage tags
     private static String convertLegacyCodesToTags(String s) {
         StringBuilder out = new StringBuilder(s.length() + 32);
+        Deque<String> openFormats = new ArrayDeque<>();
         for (int i = 0; i < s.length(); i++) {
-            char c = s.charAt(i);
-            if (c == '&' && i + 1 < s.length()) {
-                char code = Character.toLowerCase(s.charAt(i + 1));
-
-                // Formatting
-                if (FORMAT_TAGS.containsKey(code)) {
-                    String tag = FORMAT_TAGS.get(code);
-                    out.append('<').append(tag).append('>');
-                    i++;
-                    continue;
-                }
-                // Color
-                if (COLOR_TAGS.containsKey(code)) {
-                    String tag = COLOR_TAGS.get(code);
-                    out.append('<').append(tag).append('>');
-                    i++;
-                    continue;
-                }
+            if (s.charAt(i) != '&' || i + 1 >= s.length()) {
+                out.append(s.charAt(i));
+                continue;
             }
-            out.append(c);
+
+            char code = Character.toLowerCase(s.charAt(i + 1));
+            String color = COLOR_TAGS.get(code);
+            int length = 2;
+            if (code == '#' && HEX.matcher(s).region(i + 2, s.length()).lookingAt()) {
+                color = s.substring(i + 1, i + 8);
+                length = 8;
+            } else if (code == 'x' && isNibbleSequence(s, i)) {
+                color = "#" + s.substring(i + 2, i + 14).replace("&", "");
+                length = 14;
+            }
+
+            if (color != null) {
+                // A legacy color ends legacy formats, a MiniMessage color does not
+                while (!openFormats.isEmpty()) out.append("</").append(openFormats.pop()).append('>');
+                out.append('<').append(color).append('>');
+            } else if (code == 'r') {
+                openFormats.clear();
+                out.append("<reset>");
+            } else if (FORMAT_TAGS.containsKey(code)) {
+                openFormats.push(FORMAT_TAGS.get(code));
+                out.append('<').append(FORMAT_TAGS.get(code)).append('>');
+            } else {
+                out.append('&');
+                length = 1;
+            }
+            i += length - 1;
         }
         return out.toString();
+    }
+
+    private static final LegacyComponentSerializer SECTION_HEX = LegacyComponentSerializer.builder()
+            .character('§').hexColors().useUnusualXRepeatedCharacterHexFormat().build();
+
+    /** Converts any supported format to § codes, hex colors to §x§F§F§0§0§A§A. */
+    public static String toLegacy(String input) {
+        return SECTION_HEX.serialize(parseText(input));
     }
 
     // Remove immediate duplicates like <bold><bold>

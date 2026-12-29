@@ -9,7 +9,7 @@ import org.jetbrains.annotations.NotNull;
 
 import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
+import java.util.Optional;
 
 public class ConnectPlaceholderApi extends PlaceholderExpansion {
 
@@ -25,7 +25,7 @@ public class ConnectPlaceholderApi extends PlaceholderExpansion {
 
     @Override
     public @NotNull String getVersion() {
-        return "1.5.2";
+        return ConnectFour.VERSION;
     }
 
     @Override
@@ -53,7 +53,7 @@ public class ConnectPlaceholderApi extends PlaceholderExpansion {
             return Integer.toString(stat.getWins());
         } else if (params.toLowerCase(Locale.ROOT).startsWith("leaderboard_") && params.toLowerCase(Locale.ROOT).endsWith("played")) {
             // leaderboard_<position>_played
-            String posStr = params.substring("leaderboard_".length(), params.length() - "played".length());
+            String posStr = params.substring("leaderboard_".length(), params.length() - "played".length()).replace("_", "");
             int position;
             try {
                 position = Integer.parseInt(posStr);
@@ -71,7 +71,7 @@ public class ConnectPlaceholderApi extends PlaceholderExpansion {
             return Integer.toString(stat.getGamesPlayed());
         } else if (params.toLowerCase(Locale.ROOT).startsWith("leaderboard_") && params.toLowerCase(Locale.ROOT).endsWith("lost")) {
             // leaderboard_<position>_lost
-            String posStr = params.substring("leaderboard_".length(), params.length() - "lost".length());
+            String posStr = params.substring("leaderboard_".length(), params.length() - "lost".length()).replace("_", "");
             int position;
             try {
                 position = Integer.parseInt(posStr);
@@ -99,7 +99,7 @@ public class ConnectPlaceholderApi extends PlaceholderExpansion {
 
             java.util.List<PlayerStatModel> list = ConnectFour.getConfigLoader().getLeaderboard();
             if (position < 1 || position > list.size()) {
-                return Objects.requireNonNullElse(LangManager.getString("stats.no-entry"), "&cN/A");
+                return Optional.ofNullable(LangManager.getString("stats.no-entry")).orElse("&cN/A");
             }
 
             PlayerStatModel stat = list.get(position - 1);

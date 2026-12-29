@@ -5,6 +5,8 @@ import eu.xap3y.connectfour.api.dto.TexterObjDto;
 import eu.xap3y.connectfour.api.model.ConfigModel;
 import eu.xap3y.connectfour.api.model.PlayerStatModel;
 import eu.xap3y.connectfour.service.Texter;
+import eu.xap3y.connectfour.util.Utils;
+import eu.xap3y.connectfour.util.YamlUpdater;
 import org.bukkit.OfflinePlayer;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.configuration.file.YamlConfiguration;
@@ -13,35 +15,25 @@ import org.bukkit.entity.Player;
 import java.io.File;
 import java.io.IOException;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Collectors;
 
 public class ConfigLoader {
 
-    public final Map<String, PlayerStatModel> data = new HashMap<>();
+    public final Map<String, PlayerStatModel> data = new ConcurrentHashMap<>();
 
     private File dataFile;
     private YamlConfiguration dataConfig;
 
-    public void reload() {
+    public synchronized void reload() {
+        // Betting stays off on a server that comes from a version without it
+        YamlUpdater.update(new File(ConnectFour.getInstance().getDataFolder(), "config.yml"),
+                Utils.readResource("config.yml").replace("vault: true", "vault: false"), key -> false);
         ConnectFour.getInstance().reloadConfig();
         FileConfiguration cfg = ConnectFour.getInstance().getConfig();
-
-        if (!cfg.contains("hooks.vault")) {
-            cfg.set("hooks.vault", false);
-            ConnectFour.getInstance().saveConfig();
-        }
-
-        if (!cfg.contains("bets.min")) {
-            cfg.set("bets.min", 0);
-            ConnectFour.getInstance().saveConfig();
-        }
-
-        if (!cfg.contains("bets.max")) {
-            cfg.set("bets.max", 1000000);
-            ConnectFour.getInstance().saveConfig();
-        }
 
         LangManager.prefix = cfg.getString("prefix", "&8[&6ConnectFour&8] &7");
         ConnectFour.language = cfg.getString("lang", "en");
@@ -65,19 +57,26 @@ public class ConfigLoader {
                 cfg.getBoolean("metrics", true),
                 cfg.getBoolean("updateCheck", true),
                 cfg.getBoolean("doubleEscape", true),
-                cfg.getInt("moveTimeout", 0)
+                cfg.getInt("moveTimeout", 0),
+                cfg.getBoolean("rematch.enabled", true),
+                cfg.getInt("rematch.timeout", 15),
+                cfg.getBoolean("inviteBlocking.enabled", true),
+                cfg.getInt("inviteBlocking.cooldown", 30),
+                cfg.getBoolean("computer.enabled", true),
+                cfg.getBoolean("queue.enabled", true)
         ));
+        LangManager.reload();
 
         dataFile = new File(ConnectFour.getInstance().getDataFolder(), "data.yml");
         if (!dataFile.exists()) {
             File oldData = new File(ConnectFour.getInstance().getDataFolder(), "storage.json");
             if (oldData.exists()) {
-                ConnectFour.getTexter().console("&eOld storage.json file detected, attempting migration to data.yml...");
+                ConnectFour.getTexter().console(LangManager.getStringPrefixed("console.migration_start"));
                 boolean migrated = eu.xap3y.connectfour.util.StorageMigrator.migrate(ConnectFour.getInstance(), true, false);
                 if (migrated) {
-                    ConnectFour.getTexter().console("&aMigration completed successfully!");
+                    ConnectFour.getTexter().console(LangManager.getStringPrefixed("console.migration_done"));
                 } else {
-                    ConnectFour.getTexter().console("&cMigration failed! Please check the console for details.");
+                    ConnectFour.getTexter().console(LangManager.getStringPrefixed("console.migration_failed"));
                 }
             } else {
                 ConnectFour.getInstance().saveResource("data.yml", false);
@@ -120,7 +119,7 @@ public class ConfigLoader {
         }
     }*/
 
-    public void savePlayerData(Player p0) {
+    public synchronized void savePlayerData(Player p0) {
         PlayerStatModel psm = data.get(p0.getUniqueId().toString());
         if (psm == null) {
             saveDefaultPlayerData(p0);
@@ -137,11 +136,11 @@ public class ConfigLoader {
         try {
             dataConfig.save(dataFile);
         } catch (IOException e) {
-            ConnectFour.getTexter().console("&cCould not save player data for " + p0.getName() + "!");
+            ConnectFour.getTexter().console(LangManager.getStringPrefixed("console.save_failed", Utils.mapOf("player", p0.getName())));
         }
     }
 
-    public void saveDefaultPlayerData(Player p0) {
+    public synchronized void saveDefaultPlayerData(Player p0) {
         String key = p0.getUniqueId().toString();
         if (!data.containsKey(key)) {
             data.put(key, new PlayerStatModel(
@@ -159,7 +158,7 @@ public class ConfigLoader {
         }
     }
 
-    public void checkPlayer(Player player) {
+    public synchronized void checkPlayer(Player player) {
         String key = player.getUniqueId().toString();
         if (!data.containsKey(key)) {
             data.put(key, new PlayerStatModel(
@@ -186,6 +185,39 @@ public class ConfigLoader {
                 .stream()
                 .sorted(Comparator.comparingInt(PlayerStatModel::getWins).reversed())
                 .limit(limit)
-                .toList();
+                .collect(Collectors.toList());
+    }
+
+    public synchronized boolean isInvitesOff(UUID player) {
+        return dataConfig.getBoolean("invites." + player + ".off", false);
+    }
+
+    public synchronized void setInvitesOff(UUID player, boolean off) {
+        dataConfig.set("invites." + player + ".off", off ? true : null);
+        saveInviteSettings();
+    }
+
+    public synchronized boolean isBlocked(UUID player, UUID blocked) {
+        return dataConfig.getStringList("invites." + player + ".blocked").contains(blocked.toString());
+    }
+
+    /** Returns false if nothing changed. */
+    public synchronized boolean setBlocked(UUID player, UUID blocked, boolean block) {
+        String path = "invites." + player + ".blocked";
+        List<String> list = dataConfig.getStringList(path);
+        if (list.contains(blocked.toString()) == block) return false;
+        if (block) list.add(blocked.toString());
+        else list.remove(blocked.toString());
+        dataConfig.set(path, list.isEmpty() ? null : list);
+        saveInviteSettings();
+        return true;
+    }
+
+    private void saveInviteSettings() {
+        try {
+            dataConfig.save(dataFile);
+        } catch (IOException e) {
+            ConnectFour.getTexter().console(LangManager.getStringPrefixed("console.save_failed", Utils.mapOf("player", "invites")));
+        }
     }
 }

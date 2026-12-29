@@ -46,6 +46,12 @@ public final class StaticItems {
     public static final GuiButton yellowPaneGlow = makeGlow(yellowPane.clone());
     public static final GuiButton greenPaneGlow = makeGlow(greenPane.clone());
 
+    /** Takes changed names from the language file. */
+    public static void updateNames() {
+        redPane = withName(redPane, Texter.colored(LangManager.getString("gui.red")));
+        yellowPane = withName(yellowPane, Texter.colored(LangManager.getString("gui.yellow")));
+    }
+
     private static ItemStack withName(ItemStack stack, String name) {
         if (ConnectFour.isPaper) {
             return PaperAdapter.setName(stack, name);

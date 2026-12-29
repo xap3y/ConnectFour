@@ -2,7 +2,7 @@ name: ConnectFour
 version: '${version}'
 main: eu.xap3y.connectfour.ConnectFour
 api-version: '1.13'
-folia-supported: false
+folia-supported: true
 authors: [XAP3Y]
 website: https://xap3y.eu
 

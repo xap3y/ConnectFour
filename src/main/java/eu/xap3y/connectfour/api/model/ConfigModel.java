@@ -21,4 +21,10 @@ public class ConfigModel {
     private boolean updates;
     private boolean doubleEscape;
     private int moveTimeout;
+    private boolean rematch;
+    private int rematchTimeout;
+    private boolean inviteBlocking;
+    private int inviteCooldown;
+    private boolean computer;
+    private boolean queue;
 }

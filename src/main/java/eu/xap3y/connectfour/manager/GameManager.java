@@ -4,36 +4,40 @@ import com.cryptomorin.xseries.XMaterial;
 import com.cryptomorin.xseries.XSound;
 import com.destroystokyo.paper.profile.PlayerProfile;
 import eu.xap3y.connectfour.ConnectFour;
+import eu.xap3y.connectfour.api.model.PlayerStatModel;
 import eu.xap3y.connectfour.api.model.StaticItems;
+import eu.xap3y.connectfour.manager.ComputerPlayer.Difficulty;
 import eu.xap3y.connectfour.service.Texter;
 import eu.xap3y.connectfour.util.PlayerExtensions;
+import eu.xap3y.connectfour.util.Tasks;
 import eu.xap3y.xagui.GuiMenu;
 import eu.xap3y.xagui.models.GuiButton;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.entity.Player;
-import org.bukkit.inventory.ItemFlag;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.inventory.meta.SkullMeta;
-import org.bukkit.scheduler.BukkitTask;
 
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
-import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
+
+import static eu.xap3y.connectfour.util.Utils.mapOf;
 
 public class GameManager {
 
-    private static final Map<UUID, PlayerModel> playerMapper = new HashMap<>();
-    private static final Map<UUID, Integer> bets = new HashMap<>();
+    private static final int[] BORDER_SWITCH_SLOTS = {16, 25, 34, 43};
+    private static final int PLAYER_SKULL_SLOT = 17;
+    private static final int OPPONENT_SKULL_SLOT = 44;
+    private static final int PLAYER_PANE_SLOT = 8;
+    private static final int OPPONENT_PANE_SLOT = 53;
+    private static final int REMATCH_SLOT = 7;
+    private static final int RED = 0;
 
     private final ConnectFour plugin;
-    private final ConcurrentHashMap<Player, Player> playingPlayers = new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<UUID, Integer> timeToMove = new ConcurrentHashMap<>();
-    private final List<UUID> exitingPlayers = Collections.synchronizedList(new ArrayList<>());
-    private final Map<Integer, int[][]> gridMapper = new HashMap<>();
-
-    private static final Set<Integer> BORDER_SWITCH_SLOTS = Set.of(16, 25, 34, 43);
+    private final Map<UUID, Game> games = new ConcurrentHashMap<>();
 
     public GameManager() {
         this(ConnectFour.getInstance());
@@ -44,670 +48,626 @@ public class GameManager {
     }
 
     public boolean isPlaying(Player player) {
-        return playingPlayers.containsKey(player) || playingPlayers.containsValue(player);
+        return games.containsKey(player.getUniqueId());
     }
 
     // Cancel game due to player quit
     public void cancelGame(Player quitPlayer, boolean refundBoth) {
-
-        if (!isPlaying(quitPlayer)) return;
-
-        Player opponent = playingPlayers.get(quitPlayer);
-        if (opponent == null) {
-            // Find the opponent if quitPlayer is the opponent
-            for (Map.Entry<Player, Player> entry : playingPlayers.entrySet()) {
-                if (entry.getValue().equals(quitPlayer)) {
-                    opponent = entry.getKey();
-                    break;
-                }
-            }
-        }
-
-        if (opponent != null && opponent.isOnline()) {
-            if (refundBoth) ConnectFour.getTexter().response(opponent, "&cYour opponent left the game, bets were refunded.", true, true);
-            else {
-                if (bets.containsKey(opponent.getUniqueId()) && bets.get(opponent.getUniqueId()) != null && bets.get(opponent.getUniqueId()) > 0) {
-                    ConnectFour.getTexter().response(opponent, LangManager.getStringPrefixed("game_refund_other_cancel", mapOf("pot", String.valueOf(bets.get(opponent.getUniqueId()) * 2))), true, false);
-                } else {
-                    ConnectFour.getTexter().response(opponent, "&aYour opponent left the game, you won the game!", true, true);
-                }
-
-            }
-            PlayerExtensions.ps(opponent, XSound.BLOCK_ANVIL_LAND, 1.0f, 1.0f);
-        }
-
-        playingPlayers.remove(quitPlayer);
-        if (opponent != null) {
-            playingPlayers.remove(opponent);
-        }
-        playerMapper.remove(quitPlayer.getUniqueId());
-        if (opponent != null) {
-            playerMapper.remove(opponent.getUniqueId());
-        }
-        exitingPlayers.remove(quitPlayer.getUniqueId());
-        if (opponent != null) {
-            exitingPlayers.remove(opponent.getUniqueId());
-        }
-
-        if (opponent != null) {
-
-            Player finalOpponent = opponent;
-            if (ConnectFour.isFolia()) {
-                finalOpponent.getScheduler().run(plugin, (e) -> {
-                    finalOpponent.closeInventory();
-                }, null);
-            } else {
-                Bukkit.getScheduler().runTask(plugin, () -> {
-                    finalOpponent.closeInventory();
-                });
-            }
-
-            if (refundBoth) {
-                if (bets.containsKey(finalOpponent.getUniqueId())) {
-                    Integer bet = bets.get(finalOpponent.getUniqueId());
-                    if (bet != null && bet > 0 && ConnectFour.getInstance().getEconomy() != null) {
-                        ConnectFour.getInstance().getEconomy().depositPlayer(finalOpponent, bet);
-                    }
-                    bets.remove(finalOpponent.getUniqueId());
-                }
-                if (bets.containsKey(quitPlayer.getUniqueId())) {
-                    Integer bet = bets.get(quitPlayer.getUniqueId());
-                    if (bet != null && bet > 0 && ConnectFour.getInstance().getEconomy() != null) {
-                        ConnectFour.getInstance().getEconomy().depositPlayer(quitPlayer, bet);
-                    }
-                    bets.remove(quitPlayer.getUniqueId());
-                }
-            } else {
-                bets.remove(quitPlayer.getUniqueId());
-                if (bets.containsKey(finalOpponent.getUniqueId())) {
-                    Integer bet = bets.get(finalOpponent.getUniqueId());
-                    if (bet != null && bet > 0 && ConnectFour.getInstance().getEconomy() != null) {
-                        ConnectFour.getInstance().getEconomy().depositPlayer(finalOpponent, bet*2);
-                    }
-                    bets.remove(finalOpponent.getUniqueId());
-                }
-
-                if (ConnectFour.getConfigModel().isWinRewardsEnable()) {
-                    Bukkit.getScheduler().runTask(plugin, () -> {
-                        List<String> cmds = ConnectFour.getConfigModel().getWinRewards();
-                        if (cmds != null) {
-                            for (String command : cmds) {
-                                Bukkit.dispatchCommand(Bukkit.getConsoleSender(), command.replace("%player%", finalOpponent.getName()));
-                            }
-                        }
-                    });
-                }
-            }
-        }
+        Game game = games.get(quitPlayer.getUniqueId());
+        if (game != null) game.quit(quitPlayer, refundBoth);
     }
 
     public void startGame(Player player, Player opponent, Integer bet) {
-        boolean ignoreEscKey = false;
-        int onMove; // 0 - player, 1 - opponent | 0 - red, 1 - yellow
-        boolean end = false;
-        int gameId = ThreadLocalRandom.current().nextInt(0, 100000); // 0..99999
-        final boolean[] falling = {false};
-        final BukkitTask[] fallingTask = {null};
-        final int[] totalMoves = {0};
-
-        playingPlayers.put(player, opponent);
-
-        bets.put(player.getUniqueId(), bet);
-        bets.put(opponent.getUniqueId(), bet);
-
-        int randomNum = ThreadLocalRandom.current().nextInt(0, 2); // 0 or 1
-        boolean isFirstRed = randomNum == 0;
-
         ConnectFour.getConfigLoader().checkPlayer(player);
         ConnectFour.getConfigLoader().checkPlayer(opponent);
 
-        // Create GUI
-        String additionTitle = "";
-        if (bet != null && bet > 0) {
-            additionTitle = " &7(&fPOT: &a" + bet*2 + "$&7)";
-        }
-        String title = Optional.ofNullable(LangManager.getString("gui.title")).orElse("&6&lConnectFour") + additionTitle;
-        GuiMenu gui = ConnectFour.getXagui().createMenu(title, 6);
-
-        String yellowName = Optional.ofNullable(LangManager.getString("gui.yellow")).orElse("&eYellow");
-        String redName = Optional.ofNullable(LangManager.getString("gui.red")).orElse("&cRed");
-
-        // 2D Array
-        gridMapper.put(gameId, new int[6][7]);
-
-        // Static border (frame)
-        gui.fillSlots(gui.getCurrentPageIndex(), new GuiButton(StaticItems.borderPane).setName(" "), 26, 35, 7, 52);
-
-        // Player head
-        ItemStack skullPlayer = Optional.ofNullable(XMaterial.PLAYER_HEAD.parseItem()).orElse(new ItemStack(Material.PLAYER_HEAD, 1));
-        SkullMeta skullPlayerMeta = (SkullMeta) skullPlayer.getItemMeta();
-        if (skullPlayerMeta != null) {
-            if (ConnectFour.useOld) skullPlayerMeta.setOwner(player.getName());
-            else skullPlayerMeta.setOwningPlayer(player);
-            skullPlayer.setItemMeta(skullPlayerMeta);
-        }
-
-        if (!ConnectFour.useOld && ConnectFour.isPaper) {
-            skullPlayer = getTexturedSkull(player.getName(), player.getUniqueId());
-        }
-
-        List<String> temp = LangManager.getListPrefixed("gui.skull.lore", mapOf(
-                "color", isFirstRed ? redName : yellowName
-        ));
-        gui.setSlot(17, new GuiButton(skullPlayer)
-                .setName(LangManager.getStringPrefixed("gui.skull.name", mapOf("player", player.getName())))
-                .setLoreList(temp));
-
-        ItemStack pane = isFirstRed ? StaticItems.redPane.clone() : StaticItems.yellowPane.clone();
-        gui.setSlot(8, new GuiButton(pane).addItemFlag(ItemFlag.HIDE_ENCHANTS));
-
-        // Opponent head
-        ItemStack skullOpponent = Optional.ofNullable(XMaterial.PLAYER_HEAD.parseItem()).orElse(new ItemStack(Material.PLAYER_HEAD, 1));
-        SkullMeta skullOpponentMeta = (SkullMeta) skullOpponent.getItemMeta();
-        if (skullOpponentMeta != null) {
-            if (ConnectFour.useOld) skullOpponentMeta.setOwner(opponent.getName());
-            else skullOpponentMeta.setOwningPlayer(opponent);
-            skullOpponent.setItemMeta(skullOpponentMeta);
-        }
-        temp = LangManager.getListPrefixed("gui.skull.lore", mapOf(
-                "color", (!isFirstRed) ? redName : yellowName
-        ));
-        gui.setSlot(44, new GuiButton(skullOpponent)
-                .setName(LangManager.getStringPrefixed("gui.skull.name", mapOf("player", opponent.getName())))
-                .setLoreList(temp));
-
-        gui.setSlot(53, new GuiButton((!isFirstRed ? StaticItems.redPane.clone() : StaticItems.yellowPane.clone()))
-                .addItemFlag(ItemFlag.HIDE_ENCHANTS));
-
-        // Show pot amount with a gold bar if there is a bet
-        if (bet != null && bet > 0) {
-            int pot = bet * 2;
-            ItemStack gold = Optional.ofNullable(XMaterial.GOLD_INGOT.parseItem()).orElse(new ItemStack(Material.GOLD_INGOT, 1));
-            String potName = Optional.ofNullable(LangManager.getStringPrefixed("gui.pot.name", mapOf("pot", String.valueOf(pot))))
-                    .orElse(Texter.colored("&6&lPot: &e" + pot));
-            List<String> potLore = Optional.ofNullable(LangManager.getListPrefixed("gui.pot.lore", mapOf("pot", String.valueOf(pot), "bet", String.valueOf(bet))))
-                    .orElse(Arrays.asList(
-                            Texter.colored("&7Each player bet: &6" + bet),
-                            Texter.colored("&7Total pot: &e" + pot)
-                    ));
-            gui.setSlot(52, new GuiButton(gold).setName(potName).setLoreList(potLore));
-        }
-
-        // Map players to model
-        playerMapper.put(player.getUniqueId(), new PlayerModel((randomNum == 0) ? 0 : 1, 0, isFirstRed, 8));
-        playerMapper.put(opponent.getUniqueId(), new PlayerModel((randomNum == 0) ? 1 : 0, 0, !isFirstRed, 53));
-
-        // get starting player (if inviterStarts -> inviter starts, else random)
-        onMove = (!ConnectFour.getConfigModel().isInviterStart())
-                ? ThreadLocalRandom.current().nextInt(0, 2)
-                : Optional.ofNullable(playerMapper.get(player.getUniqueId())).map(pm -> pm.id).orElse(0);
-
-        setGlow(gui, onMove);
-        Player playerOnMove = Optional.ofNullable(playerMapper.get(player.getUniqueId()))
-                .map(pm -> pm.id == onMove ? player : opponent)
-                .orElse(player);
-        switchMove(gui, onMove, playerOnMove.getName());
-
-        final boolean[] onOpen = {false};
-        gui.setOnOpen(event -> {
-            if (onOpen[0]) return;
-            onOpen[0] = true;
-            PlayerExtensions.ps(player, XSound.BLOCK_CHEST_OPEN, 1.0f, 1.0f);
-            PlayerExtensions.ps(opponent, XSound.BLOCK_CHEST_OPEN, 1.0f, 1.0f);
-            ConnectFour.totalGames++;
-        });
-
-        final boolean[] oneClose = {false};
-        final int[] onMoveRef = {onMove};
-        final boolean[] ignoreEscKeyRef = {ignoreEscKey};
-        final boolean[] endRef = {end};
-
-        gui.setOnClose(event -> {
-            if (ConnectFour.getConfigModel().isDoubleEscape() && !exitingPlayers.contains(event.getPlayer().getUniqueId()) && !ignoreEscKeyRef[0] && player.isOnline() && opponent.isOnline()) {
-                Player p = (Player) event.getPlayer();
-                if (p.isOnline()) {
-                    exitingPlayers.add(p.getUniqueId());
-                    ConnectFour.getTexter().response(p, LangManager.getStringPrefixed("esp_confirm"), true, false);
-                    if (ConnectFour.isFolia()) {
-                        plugin.getServer().getAsyncScheduler().runDelayed(plugin, (e) -> exitingPlayers.remove(p.getUniqueId()), 1500L, TimeUnit.MILLISECONDS);
-                        plugin.getServer().getAsyncScheduler().runDelayed(plugin, (e) -> gui.open(p), 250L, TimeUnit.MILLISECONDS);
-                    } else {
-                        Bukkit.getScheduler().runTaskLaterAsynchronously(plugin, () -> exitingPlayers.remove(p.getUniqueId()), 30L);
-                        Bukkit.getScheduler().runTaskLaterAsynchronously(plugin, () -> gui.open(p), 5L);
-                    }
-                    return;
-                }
-            } else if (ConnectFour.getConfigModel().isDoubleEscape() && exitingPlayers.contains(event.getPlayer().getUniqueId())) {
-                ignoreEscKeyRef[0] = true;
-            }
-
-            if (oneClose[0]) return;
-            oneClose[0] = true;
-
-            if (player.isOnline() && opponent.isOnline()) {
-                if (bet != null && bet > 0 && !endRef[0] && totalMoves[0] > 1) {
-                    // Get the opposite player who did not close the GUI
-                    Player refundTo = (event.getPlayer().getUniqueId().equals(player.getUniqueId())) ? this.playingPlayers.get(player) : player;
-                    ConnectFour.getInstance().getEconomy().depositPlayer(refundTo, bet*2);
-                    ConnectFour.getTexter().response(refundTo, LangManager.getStringPrefixed("game_refund_other_cancel", mapOf("pot", String.valueOf(bet*2))), true, false);
-                    ConnectFour.getTexter().response(event.getPlayer(), LangManager.getStringPrefixed("game_lost_due_cancel", mapOf("bet", String.valueOf(bet))), true, false);
-                } else if (bet != null && bet > 0 && !endRef[0]) {
-                    // Refund bet if no moves were made
-                    ConnectFour.getInstance().getEconomy().depositPlayer(player, bet);
-                    ConnectFour.getInstance().getEconomy().depositPlayer(opponent, bet);
-                    ConnectFour.getTexter().response(player, LangManager.getStringPrefixed("game_refund_cancel", mapOf("bet", String.valueOf(bet))), true, false);
-                    ConnectFour.getTexter().response(opponent, LangManager.getStringPrefixed("game_refund_cancel", mapOf("bet", String.valueOf(bet))), true, false);
-                }
-            }
-
-            plugin.getOpenedGuis().remove(player);
-            plugin.getOpenedGuis().remove(opponent);
-
-            if (fallingTask[0] != null) {
-                try { fallingTask[0].cancel(); } catch (Throwable ignored) {}
-                fallingTask[0] = null;
-            }
-
-            if (event.getPlayer().getUniqueId().equals(player.getUniqueId()))
-                gui.close(opponent);
-            else
-                gui.close(player);
-
-            playingPlayers.remove(player);
-            playerMapper.remove(player.getUniqueId());
-            playerMapper.remove(opponent.getUniqueId());
-            gridMapper.remove(gameId);
-            exitingPlayers.remove(player.getUniqueId());
-            exitingPlayers.remove(opponent.getUniqueId());
-            bets.remove(player.getUniqueId());
-            bets.remove(opponent.getUniqueId());
-
-            Integer t1 = timeToMove.get(opponent.getUniqueId());
-            if (t1 != null) Bukkit.getScheduler().cancelTask(t1);
-            Integer t2 = timeToMove.get(player.getUniqueId());
-            if (t2 != null) Bukkit.getScheduler().cancelTask(t2);
-
-            if (!endRef[0]) {
-                ConnectFour.getTexter().response(player, LangManager.getStringPrefixed("game_closed"), true, false);
-                ConnectFour.getTexter().response(opponent, LangManager.getStringPrefixed("game_closed"), true, false);
-                PlayerExtensions.ps(player, XSound.BLOCK_ANVIL_LAND, 1.0f, 1.0f);
-                PlayerExtensions.ps(opponent, XSound.BLOCK_ANVIL_LAND, 1.0f, 1.0f);
-            }
-        });
-
-        gui.setOnClick(event -> {
-            if (endRef[0] || falling[0]) return;
-
-            int clickedColumn = event.getSlot() % 9;
-            if (clickedColumn > 6) return;
-
-            Player clicker = (Player) event.getWhoClicked();
-            PlayerModel pm = playerMapper.get(clicker.getUniqueId());
-            if (pm == null) return;
-            int playerNumber = pm.id;
-
-            if (onMoveRef[0] != playerNumber) return;
-
-            Pair rc = dropToken(gameId, clickedColumn, playerNumber + 1);
-            if (rc == null) return;
-
-            totalMoves[0]++;
-            PlayerExtensions.ps(player, XSound.BLOCK_NOTE_BLOCK_HARP, 1.0f, 1.0f);
-            PlayerExtensions.ps(opponent, XSound.BLOCK_NOTE_BLOCK_HARP, 1.0f, 1.0f);
-
-            // token ItemStack
-            ItemStack button = (playerNumber == 0) ? StaticItems.redPane.clone() : StaticItems.yellowPane.clone();
-
-            // Clear "Time left:" lines on skulls (17, 44)
-            for (int slot : new int[]{17, 44}) {
-                ItemStack is = gui.getInventory().getItem(slot);
-                if (is == null) continue;
-                if (is.getItemMeta() == null) continue;
-                List<String> lore = is.getItemMeta().getLore();
-                if (lore != null && lore.size() >= 2) {
-                    String last = lore.get(lore.size() - 1);
-                    if (last != null && last.contains("Time left:")) {
-                        lore.remove(lore.size() - 1);
-                        lore.remove(lore.size() - 1);
-                        var im = is.getItemMeta();
-                        im.setLore(lore);
-                        is.setItemMeta(im);
-                    }
-                }
-            }
-
-            // Move timeout counter
-            if (ConnectFour.getConfigModel().getMoveTimeout() > 0) {
-                Integer tempId = timeToMove.get(clicker.getUniqueId());
-                if (tempId != null) {
-                    Bukkit.getScheduler().cancelTask(tempId);
-                }
-
-                Player playerToMove = clicker.getUniqueId().equals(player.getUniqueId()) ? opponent : player;
-                final int[] current = {0};
-                int taskId = Bukkit.getScheduler().runTaskTimerAsynchronously(plugin, () -> {
-                    if (current[0] < ConnectFour.getConfigModel().getMoveTimeout()) {
-                        int slot = playerToMove.getUniqueId().equals(player.getUniqueId()) ? 17 : 44;
-                        ItemStack item = gui.getInventory().getItem(slot);
-                        if (item != null && item.getItemMeta() != null) {
-                            List<String> lore = item.getItemMeta().getLore();
-                            if (lore != null) {
-                                if (current[0] > 0 && lore.size() >= 2) {
-                                    lore.remove(lore.size() - 1);
-                                    lore.remove(lore.size() - 1);
-                                }
-                                lore.add(" ");
-                                lore.add(Texter.colored("&cTime left: &f" + (ConnectFour.getConfigModel().getMoveTimeout() - current[0])));
-                                var im = item.getItemMeta();
-                                im.setLore(lore);
-                                item.setItemMeta(im);
-                            }
-                        }
-                    } else {
-                        ignoreEscKeyRef[0] = true;
-                        try { gui.close(opponent); } catch (Throwable ignored) {}
-                        try { gui.close(player); } catch (Throwable ignored) {}
-                        if (fallingTask[0] != null) {
-                            try { fallingTask[0].cancel(); } catch (Throwable ignored) {}
-                            fallingTask[0] = null;
-                        }
-                        ConnectFour.getTexter().response(player, LangManager.getStringPrefixed("move_timeout", mapOf("player", playerToMove.getDisplayName())), true, false);
-                        ConnectFour.getTexter().response(opponent, LangManager.getStringPrefixed("move_timeout", mapOf("player", playerToMove.getDisplayName())), true, false);
-                    }
-                    current[0]++;
-                }, 0L, 20L).getTaskId();
-                timeToMove.put(playerToMove.getUniqueId(), taskId);
-            }
-
-            // Falling animation
-            fallingTask[0] = Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
-                if (ConnectFour.getConfigModel().isTokenFallAnimation()) {
-                    falling[0] = true;
-                    for (int r = 0; r <= rc.row; r++) {
-                        int newSlot = r * 9 + rc.col;
-                        int oldSlot = (r - 1) * 9 + rc.col;
-                        if (oldSlot > 0) gui.updateSlot(oldSlot, Material.AIR);
-                        else gui.updateSlot(rc.col, Material.AIR);
-                        gui.setSlot(newSlot, button);
-                        try { Thread.sleep(ConnectFour.getConfigModel().getTokenFallSpeed()); } catch (InterruptedException ignored) {}
-                    }
-                    falling[0] = false;
-                } else {
-                    gui.setSlot(rc.row * 9 + rc.col, button);
-                }
-
-                Player nextPlayer = clicker.getUniqueId().equals(player.getUniqueId()) ? opponent : player;
-                onMoveRef[0] = (onMoveRef[0] + 1) % 2;
-
-                List<List<Pair>> win = findWinningPatterns(gameId, playerNumber + 1);
-                if (totalMoves[0] < 42 && win == null) {
-                    // Continue game
-                    switchMove(gui, onMoveRef[0], nextPlayer.getName());
-                    setGlow(gui, onMoveRef[0]);
-                    return;
-                } else if (totalMoves[0] > 41 && win == null) {
-                    // DRAW
-                    Integer t1 = timeToMove.get(opponent.getUniqueId());
-                    if (t1 != null) Bukkit.getScheduler().cancelTask(t1);
-                    Integer t2 = timeToMove.get(player.getUniqueId());
-                    if (t2 != null) Bukkit.getScheduler().cancelTask(t2);
-                    bets.remove(player.getUniqueId());
-                    bets.remove(opponent.getUniqueId());
-                    endRef[0] = true;
-                    gui.fillSlots(gui.getCurrentPageIndex(),
-                            new GuiButton(StaticItems.orangePane.clone()).setName(Optional.ofNullable(LangManager.getString("gui.draw")).orElse("&6&lDRAW")), 16, 25, 34, 43
-                    );
-
-                    if (bet != null && bet > 0) {
-                        if (ConnectFour.getInstance().getEconomy() != null) {
-                            ConnectFour.getInstance().getEconomy().depositPlayer(player, bet);
-                            ConnectFour.getInstance().getEconomy().depositPlayer(opponent, bet);
-
-                            Map<String, String> map = mapOf(
-                                    "bet", String.valueOf(bet),
-                                    "pot", String.valueOf(bet*2)
-                            );
-
-                            String text = LangManager.getStringPrefixed("draw_pot", map);
-
-                            ConnectFour.getTexter().response(player, text, true, false);
-                            ConnectFour.getTexter().response(opponent, text, true, false);
-                        }
-                    }
-
-                    // stats: draws
-                    ConnectFour.totalDraws++;
-                    Optional.ofNullable(ConnectFour.getConfigLoader().data.get(player.getUniqueId().toString())).ifPresent(it -> {
-                        it.setGamesPlayed(it.getGamesPlayed() + 1);
-                        it.setDraws(it.getDraws() + 1);
-                    });
-                    Optional.ofNullable(ConnectFour.getConfigLoader().data.get(opponent.getUniqueId().toString())).ifPresent(it -> {
-                        it.setGamesPlayed(it.getGamesPlayed() + 1);
-                        it.setDraws(it.getDraws() + 1);
-                    });
-                    ConnectFour.getConfigLoader().savePlayerData(opponent);
-                    ConnectFour.getConfigLoader().savePlayerData(player);
-                } else {
-                    // WIN
-                    Integer t1 = timeToMove.get(opponent.getUniqueId());
-                    if (t1 != null) Bukkit.getScheduler().cancelTask(t1);
-                    Integer t2 = timeToMove.get(player.getUniqueId());
-                    if (t2 != null) Bukkit.getScheduler().cancelTask(t2);
-                    endRef[0] = true;
-                    ignoreEscKeyRef[0] = true;
-
-                    bets.remove(player.getUniqueId());
-                    bets.remove(opponent.getUniqueId());
-
-                    if (bet != null && bet > 0) {
-                        if (ConnectFour.getInstance().getEconomy() != null) {
-                            ConnectFour.getInstance().getEconomy().depositPlayer(clicker, bet*2);
-
-                            Map<String, String> map = mapOf(
-                                    "bet", String.valueOf(bet),
-                                    "pot", String.valueOf(bet*2)
-                            );
-
-                            Player opposite = clicker.getUniqueId().equals(player.getUniqueId()) ? opponent : player;
-
-                            ConnectFour.getTexter().response(clicker, LangManager.getStringPrefixed("won_bet", map), true, false);
-                            ConnectFour.getTexter().response(opposite, LangManager.getStringPrefixed("lost_bet", map), true, false);
-                        }
-                    }
-
-                    for (List<Pair> rows : win) {
-                        for (Pair p : rows) {
-                            gui.setSlot(p.row * 9 + p.col,
-                                    new GuiButton(StaticItems.greenPane.clone())
-                                            .setName(Optional.ofNullable(LangManager.getString("gui.win")).orElse("&a&lWIN"))
-                            );
-                        }
-                    }
-
-                    PlayerExtensions.ps(clicker, XSound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.0f);
-
-                    Optional.ofNullable(ConnectFour.getConfigLoader().data.get(clicker.getUniqueId().toString())).ifPresent(it -> {
-                        it.setGamesPlayed(it.getGamesPlayed() + 1);
-                        it.setWins(it.getWins() + 1);
-                        if (bet != null && bet > 0) {
-                            it.setTotalWon(it.getTotalBet() + bet);
-                        }
-                    });
-
-                    Optional.ofNullable(ConnectFour.getConfigLoader().data.get(nextPlayer.getUniqueId().toString())).ifPresent(it -> {
-                        it.setGamesPlayed(it.getGamesPlayed() + 1);
-                        it.setLosses(it.getLosses() + 1);
-                        if (bet != null && bet > 0) {
-                            it.setTotalLost(it.getTotalLost() + bet);
-                        }
-                    });
-
-                    ConnectFour.getConfigLoader().savePlayerData(opponent);
-                    ConnectFour.getConfigLoader().savePlayerData(player);
-
-                    if (ConnectFour.getConfigModel().isWinRewardsEnable()) {
-                        Bukkit.getScheduler().runTask(plugin, () -> {
-                            List<String> cmds = ConnectFour.getConfigModel().getWinRewards();
-                            if (cmds != null) {
-                                for (String command : cmds) {
-                                    Bukkit.dispatchCommand(Bukkit.getConsoleSender(), command.replace("%player%", clicker.getName()));
-                                }
-                            }
-                        });
-                    }
-
-                    gui.fillSlots(gui.getCurrentPageIndex(),
-                            new GuiButton(StaticItems.borderPane.clone()).setName("&a&l►"), 16, 25, 34, 43
-                    );
-
-                    int paneSlot = Optional.ofNullable(playerMapper.get(clicker.getUniqueId()))
-                            .map(m -> m.paneSlot).orElse(53);
-
-                    String winnerText = Optional.ofNullable(LangManager.getString("gui.winner")).orElse("&e&lWINNER");
-
-                    if (paneSlot == 8) {
-                        gui.setSlot(paneSlot, StaticItems.greenPaneGlow.setName("&a&l▼&6&l▼ " + winnerText + " &a&l▼&6&l▼"));
-                        gui.setSlot(paneSlot + 18, StaticItems.greenPaneGlow.setName("&a&l▲&6&l▲ " + winnerText + " &a&l▲&6&l▲"));
-                    } else {
-                        gui.setSlot(paneSlot, StaticItems.greenPaneGlow.setName("&a&l▲&6&l▲ " + winnerText + " &a&l▲&6&l▲"));
-                        gui.setSlot(paneSlot - 18, StaticItems.greenPaneGlow.setName("&a&l▼&6&l▼ " + winnerText + " &a&l▼&6&l▼"));
-                    }
-                }
-
-                Bukkit.getScheduler().runTaskLater(plugin, () -> gui.close(player), 20L * 2 + 10L);
-            });
-        });
-
-        // Open the GUI for both players
-        plugin.getOpenedGuis().add(player);
-        plugin.getOpenedGuis().add(opponent);
-        gui.open(player);
-        gui.open(opponent);
+        Game game = new Game(player, opponent, bet == null ? 0 : bet, null);
+        games.put(player.getUniqueId(), game);
+        games.put(opponent.getUniqueId(), game);
+        game.start();
     }
 
-    private Pair dropToken(int gameId, int column, int player) {
-        int[][] grid = gridMapper.get(gameId);
-        if (grid == null) return null;
+    /** Game against the computer: no bet, no rewards, not counted in stats. */
+    public void startComputerGame(Player player, Difficulty difficulty) {
+        Game game = new Game(player, null, 0, difficulty);
+        games.put(player.getUniqueId(), game);
+        game.start();
+    }
+
+    /**
+     * One running game. Its methods are called from both players' threads and from async tasks (on Folia the
+     * players can be on different region threads), so state is guarded by the monitor of this object.
+     * Each player has an own menu, which is only touched on the thread of that player.
+     */
+    private final class Game {
+
+        private final Player player;
+        private final Player opponent; // null = the computer
+        private final Difficulty difficulty; // null if the opponent is a player
+        private final int bet; // 0 = no bet
+        private final int playerColor = ThreadLocalRandom.current().nextInt(0, 2); // 0 - red, 1 - yellow
+        private final GuiMenu playerGui;
+        private final GuiMenu opponentGui;
+        private final int[][] grid = new int[6][7];
+        private final Set<UUID> exitingPlayers = new HashSet<>();
+        private final Set<Player> rematchReady = new HashSet<>();
+        private final int skullLoreSize = LangManager.getListPrefixed("gui.skull.lore").size();
+
+        private int onMove;
+        private int totalMoves = 0;
+        private boolean falling = false;
+        private boolean ended = false; // win or draw reached, menus still open
+        private boolean closed = false;
+        private Tasks.Task moveTimer;
+        private Tasks.Task fallingTask;
+
+        Game(Player player, Player opponent, int bet, Difficulty difficulty) {
+            this.player = player;
+            this.opponent = opponent;
+            this.difficulty = difficulty;
+            this.bet = bet;
+            this.onMove = ConnectFour.getConfigModel().isInviterStart() ? playerColor : ThreadLocalRandom.current().nextInt(0, 2);
+            this.playerGui = createGui();
+            this.opponentGui = opponent == null ? null : createGui();
+        }
+
+        private GuiMenu createGui() {
+            String additionTitle = bet > 0 ? LangManager.getStringPrefixed("gui.pot.title", betPlaceholders()) : "";
+            GuiMenu gui = ConnectFour.getXagui().createMenu(Texter.colored(lang("gui.title", "&6&lConnectFour") + additionTitle), 6);
+            gui.setOnClick(event -> click((Player) event.getWhoClicked(), event.getRawSlot()));
+            gui.setOnClose(event -> menuClosed((Player) event.getPlayer()));
+            return gui;
+        }
+
+        synchronized void start() {
+            draw(this::drawStatic);
+            drawTurn();
+
+            for (Player p : players()) {
+                plugin.getOpenedGuis().add(p);
+                open(p);
+            }
+            sound(XSound.BLOCK_CHEST_OPEN);
+            ConnectFour.totalGames++;
+            nextMove();
+        }
+
+        private void nextMove() {
+            startMoveTimer(playerOf(onMove));
+            if (playerOf(onMove) == null) Tasks.asyncLater(this::computerMove, 600L);
+        }
+
+        private void computerMove() {
+            int[][] board = new int[6][];
+            synchronized (this) {
+                for (int row = 0; row < 6; row++) board[row] = grid[row].clone();
+            }
+            // Outside of the lock: the search takes a while and clicks wait for the lock on the main thread
+            int column = ComputerPlayer.chooseColumn(board, 2 - playerColor, difficulty);
+            synchronized (this) {
+                if (!closed && !ended) play(1 - playerColor, column);
+            }
+        }
+
+        private void drawStatic(GuiMenu gui) {
+            // Static border (frame)
+            gui.fillSlots(gui.getCurrentPageIndex(), new GuiButton(StaticItems.borderPane.clone()).setName(" "), 26, 35, 7, 52);
+
+            drawSkull(gui, player, PLAYER_SKULL_SLOT);
+            drawSkull(gui, opponent, OPPONENT_SKULL_SLOT);
+
+            // Show pot amount with a gold bar if there is a bet
+            if (bet > 0) {
+                String pot = String.valueOf(bet * 2);
+                gui.setSlot(52, new GuiButton(XMaterial.GOLD_INGOT.parseItem())
+                        .setName(Texter.colored(LangManager.getStringPrefixed("gui.pot.name", mapOf("pot", pot))))
+                        .setLoreList(colored(LangManager.getListPrefixed("gui.pot.lore", mapOf("pot", pot, "bet", String.valueOf(bet))))));
+            }
+        }
+
+        private void drawSkull(GuiMenu gui, Player owner, int slot) {
+            String color = colorOf(owner) == RED ? lang("gui.red", "&cRed") : lang("gui.yellow", "&eYellow");
+            gui.setSlot(slot, new GuiButton(createSkull(owner))
+                    .setName(Texter.colored(LangManager.getStringPrefixed("gui.skull.name", mapOf("player", nameOf(owner)))))
+                    .setLoreList(colored(LangManager.getListPrefixed("gui.skull.lore", mapOf("color", color)))));
+        }
+
+        /** Shows who is on move. */
+        private void drawTurn() {
+            boolean red = onMove == RED;
+            Player next = playerOf(onMove);
+            int paneSlot = paneSlotOf(next);
+            draw(gui -> {
+                ItemStack glow = (red ? StaticItems.redPaneGlow : StaticItems.yellowPaneGlow).getItem();
+                GuiButton border = new GuiButton(glow.clone())
+                        .setName(Texter.colored(red ? lang("gui.red", "&cRed") : lang("gui.yellow", "&eYellow")))
+                        .setLoreList(colored(LangManager.getListPrefixed("gui.border_item_lore", mapOf("player", nameOf(next)))));
+                gui.fillSlots(gui.getCurrentPageIndex(), border, BORDER_SWITCH_SLOTS);
+
+                gui.setSlot(paneSlot, new GuiButton(glow.clone())
+                        .setName(Texter.colored(red ? lang("gui.red", "&cRed") : lang("gui.yellow", "&eYellow"))));
+                gui.setSlot(paneSlot == PLAYER_PANE_SLOT ? OPPONENT_PANE_SLOT : PLAYER_PANE_SLOT,
+                        (red ? StaticItems.yellowPane : StaticItems.redPane).clone());
+            });
+        }
+
+        private synchronized void click(Player clicker, int slot) {
+            if (closed) return;
+            if (ended && slot == REMATCH_SLOT) {
+                rematch(clicker);
+                return;
+            }
+            if (ended || falling) return;
+
+            int column = slot % 9;
+            // Slots from 54 are the player's own inventory
+            if (slot < 0 || slot >= 54 || column > 6) return;
+
+            int color = colorOf(clicker);
+            if (onMove == color) play(color, column);
+        }
+
+        private void play(int color, int column) {
+            int row = dropToken(grid, column, color + 1);
+            if (row < 0) return;
+
+            totalMoves++;
+            falling = true;
+            sound(XSound.BLOCK_NOTE_BLOCK_HARP);
+            stopMoveTimer();
+
+            if (!ConnectFour.getConfigModel().isTokenFallAnimation()) {
+                drawToken(color, row, column);
+                Tasks.asyncLater(() -> land(color), 0L);
+                return;
+            }
+
+            final int[] step = {0};
+            fallingTask = Tasks.asyncTimer(() -> {
+                synchronized (this) {
+                    if (closed || step[0] > row + 1) return; // late run of a finished animation
+                    int current = step[0]++;
+                    if (current <= row) {
+                        drawToken(color, current, column);
+                        return;
+                    }
+                    fallingTask.cancel();
+                    land(color);
+                }
+            }, ConnectFour.getConfigModel().getTokenFallSpeed());
+        }
+
+        /** Draws the token and clears the slot above it. */
+        private void drawToken(int color, int row, int column) {
+            boolean animated = ConnectFour.getConfigModel().isTokenFallAnimation();
+            draw(gui -> {
+                if (animated && row > 0) gui.clearSlot(gui.getCurrentPageIndex(), (row - 1) * 9 + column);
+                gui.setSlot(row * 9 + column, (color == RED ? StaticItems.redPane : StaticItems.yellowPane).clone());
+            });
+        }
+
+        private synchronized void land(int color) {
+            if (closed) return;
+            falling = false;
+
+            Set<Integer> win = findWinningSlots(grid, color + 1);
+            if (win.isEmpty() && totalMoves < 42) {
+                onMove = 1 - onMove;
+                drawTurn();
+                nextMove();
+                return;
+            }
+
+            ended = true;
+            stopMoveTimer();
+            if (win.isEmpty()) draw();
+            else win(playerOf(color), win);
+
+            boolean rematch = ConnectFour.getConfigModel().isRematch();
+            if (rematch) drawRematch();
+            Tasks.asyncLater(() -> close(null), rematch ? ConnectFour.getConfigModel().getRematchTimeout() * 1000L : 2500L);
+        }
+
+        private void drawRematch() {
+            Map<String, String> placeholders = mapOf("ready", String.valueOf(rematchReady.size()),
+                    "needed", String.valueOf(players().size()), "bet", String.valueOf(bet));
+            List<String> lore = new ArrayList<>(LangManager.getListPrefixed("gui.rematch.lore", placeholders));
+            if (bet > 0) lore.addAll(LangManager.getListPrefixed("gui.rematch.bet_lore", placeholders));
+            draw(gui -> gui.setSlot(REMATCH_SLOT, new GuiButton(XMaterial.EMERALD.parseItem())
+                    .setName(Texter.colored(LangManager.getStringPrefixed("gui.rematch.name")))
+                    .setLoreList(colored(lore))));
+        }
+
+        private void rematch(Player clicker) {
+            if (!ConnectFour.getConfigModel().isRematch() || !rematchReady.add(clicker)) return;
+            if (rematchReady.size() < players().size()) {
+                drawRematch();
+                message(other(clicker), "rematch_request", mapOf("player", clicker.getName()));
+                return;
+            }
+
+            finish();
+            // Without the lock of this game, bets may be taken by a slow economy plugin
+            Tasks.asyncLater(() -> {
+                InviteManager starter = ConnectFour.getInviteManager();
+                // Swapped, so the other player starts if the config says that the inviter starts
+                boolean started = opponent == null
+                        ? starter.startComputerGame(player, difficulty)
+                        : starter.startGame(opponent, player, bet > 0 ? bet : null);
+                if (!started) closeMenus(null);
+            }, 0L);
+        }
+
+        private void draw() {
+            draw(gui -> gui.fillSlots(gui.getCurrentPageIndex(),
+                    new GuiButton(StaticItems.orangePane.clone()).setName(Texter.colored(lang("gui.draw", "&6&lDRAW"))), BORDER_SWITCH_SLOTS));
+
+            if (bet > 0) {
+                deposit(player, bet);
+                deposit(opponent, bet);
+                message(player, "draw_pot", betPlaceholders());
+                message(opponent, "draw_pot", betPlaceholders());
+            }
+
+            ConnectFour.totalDraws++;
+            if (opponent == null) return;
+            for (Player p : players()) {
+                PlayerStatModel stats = ConnectFour.getConfigLoader().getPlayerStats(p);
+                if (stats == null) continue;
+                stats.setGamesPlayed(stats.getGamesPlayed() + 1);
+                stats.setDraws(stats.getDraws() + 1);
+            }
+            saveStats();
+        }
+
+        private void saveStats() {
+            Tasks.asyncLater(() -> {
+                for (Player p : players()) ConnectFour.getConfigLoader().savePlayerData(p);
+            }, 0L);
+        }
+
+        private void recordResult(Player winner, Player loser) {
+            if (opponent == null) return;
+            PlayerStatModel winnerStats = ConnectFour.getConfigLoader().getPlayerStats(winner);
+            if (winnerStats != null) {
+                winnerStats.setGamesPlayed(winnerStats.getGamesPlayed() + 1);
+                winnerStats.setWins(winnerStats.getWins() + 1);
+                winnerStats.setTotalWon(winnerStats.getTotalWon() + bet);
+            }
+            PlayerStatModel loserStats = ConnectFour.getConfigLoader().getPlayerStats(loser);
+            if (loserStats != null) {
+                loserStats.setGamesPlayed(loserStats.getGamesPlayed() + 1);
+                loserStats.setLosses(loserStats.getLosses() + 1);
+                loserStats.setTotalLost(loserStats.getTotalLost() + bet);
+            }
+            saveStats();
+        }
+
+        private void win(Player winner, Set<Integer> winningSlots) {
+            Player loser = other(winner);
+
+            if (bet > 0) {
+                deposit(winner, bet * 2);
+                message(winner, "won_bet", betPlaceholders());
+                message(loser, "lost_bet", betPlaceholders());
+            }
+
+            PlayerExtensions.ps(winner, XSound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.0f);
+
+            recordResult(winner, loser);
+            if (opponent != null) runWinRewards(winner);
+
+            int paneSlot = paneSlotOf(winner);
+            // The label spans two slots: the pane of the winner and the border next to it
+            int upperSlot = Math.min(paneSlot, paneSlot == PLAYER_PANE_SLOT ? paneSlot + 18 : paneSlot - 18);
+            draw(gui -> {
+                for (int slot : winningSlots) {
+                    gui.setSlot(slot, new GuiButton(StaticItems.greenPane.clone()).setName(Texter.colored(lang("gui.win", "&a&lWIN"))));
+                }
+                gui.fillSlots(gui.getCurrentPageIndex(),
+                        new GuiButton(StaticItems.borderPane.clone()).setName(Texter.colored(lang("gui.win_border", "&a&l►"))), BORDER_SWITCH_SLOTS);
+
+                Map<String, String> winnerText = mapOf("winner", lang("gui.winner", "&e&lWINNER"));
+                gui.setSlot(upperSlot, new GuiButton(StaticItems.greenPaneGlow.getItem().clone())
+                        .setName(Texter.colored(LangManager.getStringPrefixed("gui.winner_top", winnerText))));
+                gui.setSlot(upperSlot + 18, new GuiButton(StaticItems.greenPaneGlow.getItem().clone())
+                        .setName(Texter.colored(LangManager.getStringPrefixed("gui.winner_bottom", winnerText))));
+            });
+        }
+
+        private void startMoveTimer(Player playerToMove) {
+            stopMoveTimer();
+            draw(gui -> {
+                setTimeLeft(gui, PLAYER_SKULL_SLOT, skullLoreSize, null);
+                setTimeLeft(gui, OPPONENT_SKULL_SLOT, skullLoreSize, null);
+            });
+
+            int timeout = ConnectFour.getConfigModel().getMoveTimeout();
+            if (timeout <= 0 || playerToMove == null) return;
+
+            int move = totalMoves;
+            int slot = isPlayer(playerToMove) ? PLAYER_SKULL_SLOT : OPPONENT_SKULL_SLOT;
+            final int[] elapsed = {0};
+            moveTimer = Tasks.asyncTimer(() -> {
+                synchronized (this) {
+                    if (closed || ended || totalMoves != move) return;
+                    int left = timeout - elapsed[0]++;
+                    if (left > 0) {
+                        draw(gui -> setTimeLeft(gui, slot, skullLoreSize, left));
+                        return;
+                    }
+                    Map<String, String> placeholders = mapOf("player", playerToMove.getDisplayName());
+                    message(player, "move_timeout", placeholders);
+                    message(opponent, "move_timeout", placeholders);
+                    forfeit(playerToMove);
+                    close(null);
+                }
+            }, 1000L);
+        }
+
+        private void stopMoveTimer() {
+            if (moveTimer != null) moveTimer.cancel();
+            moveTimer = null;
+        }
+
+        private synchronized void menuClosed(Player who) {
+            // An offline player is settled by quit()
+            if (closed || !player.isOnline() || (opponent != null && !opponent.isOnline())) return;
+
+            UUID id = who.getUniqueId();
+            if (!ended && ConnectFour.getConfigModel().isDoubleEscape() && exitingPlayers.add(id)) {
+                message(who, "esp_confirm", null);
+                Tasks.asyncLater(() -> {
+                    synchronized (this) {
+                        exitingPlayers.remove(id);
+                    }
+                }, 1500L);
+                Tasks.asyncLater(() -> open(who), 250L);
+                return;
+            }
+
+            if (!ended) forfeit(who);
+            close(who);
+        }
+
+        /** The given player gave the game up: settle the bet and tell both. */
+        private void forfeit(Player loser) {
+            if (bet > 0 && totalMoves > 1) {
+                Player refundTo = other(loser);
+                deposit(refundTo, bet * 2);
+                message(refundTo, "game_refund_other_cancel", betPlaceholders());
+                message(loser, "game_lost_due_cancel", betPlaceholders());
+            } else if (bet > 0) {
+                // Refund bet if no moves were made
+                deposit(player, bet);
+                deposit(opponent, bet);
+                message(player, "game_refund_cancel", betPlaceholders());
+                message(opponent, "game_refund_cancel", betPlaceholders());
+            }
+            // A game that is left before both players moved does not count
+            if (totalMoves > 1) recordResult(other(loser), loser);
+            message(player, "game_closed", null);
+            message(opponent, "game_closed", null);
+            sound(XSound.BLOCK_ANVIL_LAND);
+        }
+
+        private synchronized void quit(Player quitPlayer, boolean refundBoth) {
+            if (closed) return;
+
+            if (!ended && opponent != null) {
+                Player other = other(quitPlayer);
+                if (refundBoth) {
+                    message(other, "opponent_left_refund", null);
+                    if (bet > 0) {
+                        deposit(other, bet);
+                        deposit(quitPlayer, bet);
+                    }
+                } else {
+                    if (bet > 0) {
+                        message(other, "game_refund_other_cancel", betPlaceholders());
+                        deposit(other, bet * 2);
+                    } else {
+                        message(other, "opponent_left_win", null);
+                    }
+                    if (totalMoves > 1 || bet > 0) recordResult(other, quitPlayer);
+                    runWinRewards(other);
+                }
+                PlayerExtensions.ps(other, XSound.BLOCK_ANVIL_LAND, 1.0f, 1.0f);
+            }
+            close(quitPlayer);
+        }
+
+        /** Ends the game and closes the menus, except the one of a player who already closed it. */
+        private synchronized void close(Player alreadyClosed) {
+            if (closed) return;
+            finish();
+            for (Player p : rematchReady) {
+                if (p != alreadyClosed) message(p, "rematch_declined", null);
+            }
+            closeMenus(alreadyClosed);
+        }
+
+        private void finish() {
+            closed = true;
+            stopMoveTimer();
+            if (fallingTask != null) fallingTask.cancel();
+            for (Player p : players()) {
+                games.remove(p.getUniqueId(), this);
+                plugin.getOpenedGuis().remove(p);
+            }
+        }
+
+        private void closeMenus(Player except) {
+            for (Player p : players()) {
+                if (p != except) Tasks.player(p, p::closeInventory);
+            }
+        }
+
+        // Not GuiMenu#open: it uses the Bukkit scheduler if it does not find a class that newer Paper forks lack
+        private synchronized void open(Player who) {
+            if (closed) return;
+            GuiMenu gui = isPlayer(who) ? playerGui : opponentGui;
+            Tasks.player(who, () -> {
+                synchronized (this) {
+                    if (closed) return;
+                }
+                if (who.isOnline()) who.openInventory(gui.getInventory());
+            });
+        }
+
+        private void draw(Consumer<GuiMenu> drawing) {
+            Tasks.player(player, () -> drawing.accept(playerGui));
+            if (opponent != null) Tasks.player(opponent, () -> drawing.accept(opponentGui));
+        }
+
+        private void sound(XSound sound) {
+            PlayerExtensions.ps(player, sound, 1.0f, 1.0f);
+            PlayerExtensions.ps(opponent, sound, 1.0f, 1.0f);
+        }
+
+        private Map<String, String> betPlaceholders() {
+            return mapOf("bet", String.valueOf(bet), "pot", String.valueOf(bet * 2));
+        }
+
+        private int colorOf(Player who) {
+            return isPlayer(who) ? playerColor : 1 - playerColor;
+        }
+
+        private Player playerOf(int color) {
+            return color == playerColor ? player : opponent;
+        }
+
+        private int paneSlotOf(Player who) {
+            return isPlayer(who) ? PLAYER_PANE_SLOT : OPPONENT_PANE_SLOT;
+        }
+
+        private Player other(Player who) {
+            return isPlayer(who) ? opponent : player;
+        }
+
+        /** Real players of this game. */
+        private List<Player> players() {
+            return opponent == null ? Collections.singletonList(player) : Arrays.asList(player, opponent);
+        }
+
+        private String nameOf(Player who) {
+            if (who != null) return who.getName();
+            String level = lang("computer.difficulty." + difficulty.name().toLowerCase(Locale.ROOT), difficulty.name());
+            return LangManager.getStringPrefixed("computer.name", mapOf("difficulty", level));
+        }
+
+        private boolean isPlayer(Player who) {
+            return who != null && who.getUniqueId().equals(player.getUniqueId());
+        }
+    }
+
+    private static String lang(String path, String fallback) {
+        return Optional.ofNullable(LangManager.getString(path)).orElse(fallback);
+    }
+
+    private static List<String> colored(List<String> lines) {
+        List<String> colored = new ArrayList<>(lines.size());
+        for (String line : lines) colored.add(Texter.colored(line));
+        return colored;
+    }
+
+    private static void message(Player to, String path, Map<String, String> placeholders) {
+        if (to == null) return; // the computer
+        ConnectFour.getTexter().response(to, LangManager.getStringPrefixed(path, placeholders), true, false);
+    }
+
+    // Global, not on the player's thread: it must run even if the player has just left
+    private static void deposit(Player to, int amount) {
+        Tasks.global(() -> {
+            if (ConnectFour.getInstance().getEconomy() != null) {
+                ConnectFour.getInstance().getEconomy().depositPlayer(to, amount);
+            }
+        });
+    }
+
+    private static void runWinRewards(Player winner) {
+        if (!ConnectFour.getConfigModel().isWinRewardsEnable()) return;
+        Tasks.global(() -> {
+            List<String> cmds = ConnectFour.getConfigModel().getWinRewards();
+            if (cmds == null) return;
+            for (String command : cmds) {
+                Bukkit.dispatchCommand(Bukkit.getConsoleSender(), command.replace("%player%", winner.getName()));
+            }
+        });
+    }
+
+    /** Sets the time left lines below the normal lore of a skull, or removes them if seconds is null. */
+    private static void setTimeLeft(GuiMenu gui, int slot, int skullLoreSize, Integer seconds) {
+        ItemStack item = gui.getInventory().getItem(slot);
+        if (item == null) return;
+        ItemMeta meta = item.getItemMeta();
+        if (meta == null) return;
+        List<String> lore = meta.getLore();
+        if (lore == null) return;
+
+        while (lore.size() > skullLoreSize) lore.remove(lore.size() - 1);
+        if (seconds != null) {
+            lore.add(" ");
+            lore.add(Texter.colored(LangManager.getStringPrefixed("gui.time_left", mapOf("seconds", String.valueOf(seconds)))));
+        }
+        meta.setLore(lore);
+        item.setItemMeta(meta);
+        gui.getInventory().setItem(slot, item);
+    }
+
+    /** Returns the row where the token landed, or -1 if the column is full. */
+    static int dropToken(int[][] grid, int column, int token) {
         for (int row = 5; row >= 0; row--) {
             if (grid[row][column] == 0) {
-                grid[row][column] = player;
-                return new Pair(row, column);
+                grid[row][column] = token;
+                return row;
             }
         }
-        return null;
+        return -1;
     }
 
-    private List<List<Pair>> findWinningPatterns(int gameId, int player) {
-        int[][] board = gridMapper.get(gameId);
-        if (board == null) return null;
-
-        int rows = board.length;
-        int cols = board[0].length;
-        List<List<Pair>> winningPatterns = new ArrayList<>();
-
-        int[][] directions = new int[][]{
-                {1, 0},   // horizontal  -
-                {0, 1},   // vertical    |
-                {1, 1},   // diagonal    /
-                {1, -1}   // diagonal    \
-        };
-
-        for (int row = 0; row < rows; row++) {
-            for (int col = 0; col < cols; col++) {
-                if (board[row][col] == player) {
-                    for (int[] d : directions) {
-                        int dr = d[0], dc = d[1];
-                        int r = row, c = col;
-                        List<Pair> pattern = new ArrayList<>();
-                        while (r >= 0 && r < rows && c >= 0 && c < cols && board[r][c] == player) {
-                            pattern.add(new Pair(r, c));
-                            r += dr;
-                            c += dc;
-                        }
-                        if (pattern.size() >= 4) {
-                            winningPatterns.add(pattern);
-                        }
+    /** Returns inventory slots of all lines of four or more, empty if there are none. */
+    static Set<Integer> findWinningSlots(int[][] grid, int token) {
+        int[][] directions = {{1, 0}, {0, 1}, {1, 1}, {1, -1}};
+        Set<Integer> winning = new HashSet<>();
+        for (int row = 0; row < grid.length; row++) {
+            for (int col = 0; col < grid[0].length; col++) {
+                for (int[] d : directions) {
+                    List<Integer> line = new ArrayList<>();
+                    int r = row, c = col;
+                    while (r < grid.length && c >= 0 && c < grid[0].length && grid[r][c] == token) {
+                        line.add(r * 9 + c);
+                        r += d[0];
+                        c += d[1];
                     }
+                    if (line.size() >= 4) winning.addAll(line);
                 }
             }
         }
-        return winningPatterns.isEmpty() ? null : winningPatterns;
+        return winning;
     }
 
-    private void switchMove(GuiMenu gui, int color, String playerName) {
-        GuiButton item = (color == 0) ? StaticItems.redPaneGlow.setName(LangManager.getString("gui.red") != null ? LangManager.getString("gui.red") : "&cRed") : StaticItems.yellowPaneGlow.setName(LangManager.getString("gui.yellow") != null ? LangManager.getString("gui.yellow") : "&eYellow");
-        List<String> list = LangManager.getListPrefixed("gui.border_item_lore", mapOf("player", playerName));
-        GuiButton button = item.setLoreList(list);
-        for (int slot : BORDER_SWITCH_SLOTS) {
-            gui.setSlot(slot, button);
+    @SuppressWarnings("deprecation")
+    private static ItemStack createSkull(Player owner) {
+        if (owner == null) return XMaterial.PLAYER_HEAD.parseItem();
+        if (!ConnectFour.useOld && ConnectFour.isPaper) {
+            return getTexturedSkull(owner);
         }
-    }
-
-    private void setGlow(GuiMenu gui, int color) {
-        PlayerModel next = playerMapper.values()
-                .stream()
-                .filter(pm -> pm.id == color)
-                .findFirst()
-                .orElse(null);
-        if (next == null) return;
-
-        GuiButton item = next.isRed ? StaticItems.redPaneGlow : StaticItems.yellowPaneGlow;
-        int slot = next.paneSlot;
-        ItemStack itemToRevert = next.isRed ? StaticItems.yellowPane.clone() : StaticItems.redPane.clone();
-
-        gui.setSlot(slot, item.clearLore());
-        gui.setSlot((slot == 8) ? 53 : 8, itemToRevert);
-    }
-
-    private static Map<String, String> mapOf(String k1, String v1) {
-        Map<String, String> m = new HashMap<>();
-        m.put(k1, v1);
-        return m;
-    }
-
-    private static Map<String, String> mapOf(String k1, String v1, String k2, String v2) {
-        Map<String, String> m = new HashMap<>();
-        m.put(k1, v1);
-        m.put(k2, v2);
-        return m;
-    }
-
-    private static class Pair {
-        final int row, col;
-        Pair(int row, int col) {
-            this.row = row;
-            this.col = col;
+        ItemStack skull = XMaterial.PLAYER_HEAD.parseItem();
+        SkullMeta meta = (SkullMeta) skull.getItemMeta();
+        if (meta != null) {
+            if (ConnectFour.useOld) meta.setOwner(owner.getName());
+            else meta.setOwningPlayer(owner);
+            skull.setItemMeta(meta);
         }
+        return skull;
     }
 
-    private static class PlayerModel {
-        final int id;
-        int moves;
-        final boolean isRed;
-        final int paneSlot;
-
-        PlayerModel(int id, int moves, boolean isRed, int paneSlot) {
-            this.id = id;
-            this.moves = moves;
-            this.isRed = isRed;
-            this.paneSlot = paneSlot;
-        }
-    }
-
-    private static ItemStack getSkullFromProfile(ItemStack head, PlayerProfile profile) {
-        head.editMeta(SkullMeta.class, skullMeta -> {
-            skullMeta.setPlayerProfile(profile);
-        });
-
+    private static ItemStack getTexturedSkull(Player owner) {
+        ItemStack head = new ItemStack(Material.PLAYER_HEAD);
+        PlayerProfile profile = owner.getPlayerProfile();
+        // Without a skin (offline mode) the server would ask Mojang for it on every change of the item
+        if (profile.hasTextures()) head.editMeta(SkullMeta.class, meta -> meta.setPlayerProfile(profile));
         return head;
-    }
-
-    private static ItemStack getTexturedSkull(String name, UUID uuid) {
-
-        final ItemStack head = new ItemStack(Material.PLAYER_HEAD);
-
-        final PlayerProfile playerProfile = Bukkit.createProfile(uuid, name);
-
-        return getSkullFromProfile(head, playerProfile);
     }
 }

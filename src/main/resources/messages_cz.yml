@@ -34,13 +34,67 @@ game_lost_due_cancel: "{prefix}&cProhrál jsi svou sázku &a{bet}$ &cprotože js
 
 won_bet: "{prefix}&fVyhrál jsi sázku! Získal jsi &a{pot}$ &f!"
 draw_pot: "{prefix}&fHra skončila remízou! Získal jsi zpět svou sázku &a{bet}$ &f!"
-lost_bet: "{prefix}&cProhrál jsi sázku &a{bet}$ &c!"
+lost_bet: "{prefix}&cProhrál jsi sázku &a{bet}$&c!"
 
 max_bet: "{prefix}&cNemůžeš vsadit víc jak &a{max}$&c!"
 min_bet: "{prefix}&cNemůžeš vsadit méně jako &a{min}$&c!"
 
 # Když jeden z hráču zavře GUI během hry
 game_closed: "{prefix}&cHra byla ukončena!"
+
+no_permission: "{prefix}&cNa tohle nemáš oprávnění!"
+player_not_found: "{prefix}&cHráč &e{input} &cnebyl nalezen!"
+invalid_argument: "{prefix}&cNeplatná hodnota: &e{input}"
+feature_disabled: "{prefix}&cTato funkce je vypnutá!"
+betting_disabled: "{prefix}&cSázení je vypnuté!"
+
+opponent_left_refund: "{prefix}&cProtihráč opustil hru, sázky byly vráceny."
+opponent_left_win: "{prefix}&aProtihráč opustil hru, vyhrál jsi!"
+
+rematch_request: "{prefix}&e{player} &achce odvetu! Klikni na smaragd pro novou hru."
+rematch_declined: "{prefix}&cProtihráč nechce odvetu."
+
+queue_joined: "{prefix}&aHledám soupeře... &7Pro zrušení napiš znovu &e/c4 play"
+queue_left: "{prefix}&cUž nehledáš soupeře."
+queue_found: "{prefix}&aSoupeř nalezen: &e{player}"
+
+invites_on: "{prefix}&aOstatní hráči tě mohou znovu zvát."
+invites_off: "{prefix}&cOstatní hráči tě už nemohou zvát."
+invites_not_accepted: "{prefix}&e{player} &cnepřijímá pozvánky!"
+invite_cooldown: "{prefix}&cHráče &e{player} &cmůžeš znovu pozvat za &e{seconds} &csekund!"
+player_blocked: "{prefix}&aZablokoval jsi hráče &e{player}"
+player_unblocked: "{prefix}&aOdblokoval jsi hráče &e{player}"
+already_blocked: "{prefix}&cHráče &e{player} &cuž máš zablokovaného!"
+not_blocked: "{prefix}&cHráče &e{player} &cnemáš zablokovaného!"
+block_self_err: "{prefix}&cNemůžeš zablokovat sám sebe!"
+
+computer:
+    name: "Počítač ({difficulty})"
+    # Jen názvy, v příkazu se vždy píše easy, normal a hard
+    difficulty:
+        easy: "lehký"
+        normal: "střední"
+        hard: "těžký"
+
+# Názvy argumentů příkazů v nápovědě
+arguments:
+    player: "hráč"
+    amount: "částka"
+    difficulty: "obtížnost"
+
+# Zprávy v konzoli serveru
+console:
+    update_latest: "&aPoužíváš nejnovější verzi Connect Four! &7(&2{version}&7)"
+    update_available: "&eJe dostupná nová verze! &7(&4{version} &9-> &2{latest}&7)"
+    update_download: "&fStáhnout ji můžeš zde: &bhttps://modrinth.com/plugin/connectfour"
+    update_failed: "&cNepodařilo se zkontrolovat aktualizace!"
+    vault_missing: "&cVault nebyl nalezen!"
+    economy_missing: "&cNebyl nalezen žádný ekonomický plugin!"
+    language_missing: "&cJazyk &e{lang} &cnebyl nalezen! Používám &een"
+    save_failed: "&cNepodařilo se uložit data hráče &e{player}&c!"
+    migration_start: "&eNalezen starý soubor storage.json, přesouvám data do data.yml..."
+    migration_done: "&aData byla úspěšně přesunuta!"
+    migration_failed: "&cData se nepodařilo přesunout! Podrobnosti najdeš v konzoli."
 
 leaderboard:
 
@@ -65,6 +119,11 @@ gui:
     red: "&4Červená"
     draw: "&e&lRemíza"
     win: "&2&lVýhra"
+    # {winner} is the text below
+    winner_top: "&a&l▼&6&l▼ {winner} &a&l▼&6&l▼"
+    winner_bottom: "&a&l▲&6&l▲ {winner} &a&l▲&6&l▲"
+    win_border: "&a&l►"
+    time_left: "&cZbývá: &f{seconds} s"
     winner: "&e&lVÝTĚZ"
 
     border_item_lore:
@@ -78,13 +137,29 @@ gui:
             - " "
             - "&7&l| &7Barva: {color}"
 
+    # Tlačítko po konci hry
+    rematch:
+        name: "&a&lODVETA"
+        lore:
+            - " "
+            - "&7&l| &fKlikni pro novou hru"
+            - "&7&l| &fPřipraveno: &a{ready}&7/&a{needed}"
+        bet_lore:
+            - "&7&l| &fKaždý hráč znovu vsadí &a{bet}$"
+
     pot:
+        # Přidá se k názvu menu, pokud se hraje o peníze
+        title: " &7(&fSázky: &a{pot}$&7)"
         name: "&6&lSázky: &a{pot}$"
         lore:
             - " "
             - "&7&l| &fKaždý hráč vsadil: &a{bet}$"
 
 invite:
+
+    # Zobrazí se, pokud se hraje o peníze
+    bet_info: "  &7(Sázka: &a{bet}$&7)"
+    bet_hover: "&7Sázka: &a{bet}$ &7| Celkem: &e{pot}"
 
     # Tohle uprav jen pokud máš CraftBukkit platformu
     bukkit_invite: "&aYou have been invited to a game by &e{player}&7. Type &a/c4 accept {player} &7to accept or &c/c4 reject {player} &7to reject"
@@ -120,6 +195,12 @@ help:
         stats: "Zobrazí statistiky"
         leaderboard: "Zobrazí žebríček nejlepších hráčů"
         invite: "Pozve hráče"
+        bet: "Pozve hráče ke hře o peníze"
+        play: "Najde soupeře"
+        computer: "Hra proti počítači"
+        toggle: "Zapne nebo vypne pozvánky"
+        block: "Zablokuje pozvánky od hráče"
+        unblock: "Odblokuje hráče"
         accept: "Přijme pozvánku"
         reject: "Odmítne pozvánku"
         reload: "Znovu načte konfigurace"

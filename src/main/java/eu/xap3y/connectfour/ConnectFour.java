@@ -6,6 +6,8 @@ import eu.xap3y.connectfour.listener.PlayerQuitListener;
 import eu.xap3y.connectfour.manager.*;
 import eu.xap3y.connectfour.service.Texter;
 import eu.xap3y.connectfour.util.RequestHttp;
+import eu.xap3y.connectfour.util.Tasks;
+import eu.xap3y.connectfour.util.Utils;
 import eu.xap3y.connectfour.util.hooks.ConnectPlaceholderApi;
 import eu.xap3y.xagui.XaGui;
 import lombok.Getter;
@@ -15,14 +17,17 @@ import org.bstats.bukkit.Metrics;
 import org.bstats.charts.SimplePie;
 import org.bstats.charts.SingleLineChart;
 import org.bukkit.Bukkit;
+import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.RegisteredServiceProvider;
 import org.bukkit.plugin.java.JavaPlugin;
-import org.bukkit.scheduler.BukkitRunnable;
 
+import java.io.File;
+import java.io.IOException;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.logging.Level;
 
 public final class ConnectFour extends JavaPlugin {
 
@@ -34,13 +39,12 @@ public final class ConnectFour extends JavaPlugin {
     private static Texter texter;
 
     public static boolean useOld = false;
-    public static boolean useNew = false;
     public static boolean useTextComponents = true;
     public static boolean isPaper = false;
     public static final String VERSION_UPSTREAM_URL = "https://raw.githubusercontent.com/xap3y/ConnectFour/main/VER";
     public static int totalGames = 0;
     public static int totalDraws = 0;
-    public static final String VERSION = "1.5.4";
+    public static String VERSION; // from plugin.yml, which Gradle fills from gradle.properties
     public static String language = "en";
 
     @Getter
@@ -69,11 +73,16 @@ public final class ConnectFour extends JavaPlugin {
     private final Set<Player> openedGuis = Collections.synchronizedSet(new HashSet<>());
 
     @Getter
-    private Economy economy = null;
+    private volatile Economy economy = null;
 
     @Override
     public void onEnable() {
         instance = this;
+        VERSION = getDescription().getVersion();
+        try {
+            Class.forName("io.papermc.paper.threadedregions.RegionizedServer");
+            isFolia = true;
+        } catch (ClassNotFoundException ignored) {}
         xagui = new XaGui(this);
         gameManager = new GameManager();
         inviteManager = new InviteManager();
@@ -100,21 +109,19 @@ public final class ConnectFour extends JavaPlugin {
         if (configModel.isUpdates()) {
             RequestHttp.isNewest().whenComplete((result, ex) -> {
                 if ((ex != null || result.latestVersion() == null) && !result.isUpToDate()) {
-                    texter.console("Could not check for updates!");
+                    console("update_failed");
                     return;
                 } else if (result.isUpToDate()){
-                    texter.console("&aYou are running the latest version of Connect Four! &7(&2" + VERSION + "&7)");
+                    console("update_latest", "version", VERSION);
                     return;
                 }
                 if (!result.isUpToDate()) {
-                    texter.console("&eThere is a new version available! &7(&4" + VERSION + " &9-> &2" + result.latestVersion() + "&7)");
-                    texter.console("&fDownload it at: &bhttps://modrinth.com/plugin/connectfour");
+                    console("update_available", "version", VERSION, "latest", result.latestVersion());
+                    console("update_download");
                 }
             });
         }
 
-        LangManager.reload();
-        LangManager.checkDefaults();
         //  Registering PlaceholderAPI  \\
         if (configModel.isHookPapi()) {
             registerPapi();
@@ -124,31 +131,12 @@ public final class ConnectFour extends JavaPlugin {
             registerMini();
         }
 
-        BukkitRunnable economySetup = new BukkitRunnable() {
-            @Override
-            public void run() {
-                if (economy == null) {
-                    setupEconomy();
-                } else {
-                    this.cancel();
-                }
-            }
-        };
-
-        try {
-            economySetup.runTaskTimerAsynchronously(this, 60L, 20L * 60L * 5L);
-        } catch (UnsupportedOperationException ex) {
-            // folia
-            //economySetup.runTaskTimer(this, 60L, 20L * 60L * 5L);
-        }
-
+        // Delayed, economy plugins can register after this plugin
+        Tasks.asyncLater(() -> Tasks.asyncTimer(() -> {
+            if (economy == null) setupEconomy();
+        }, 5 * 60 * 1000L), 3000L);
 
         Bukkit.getPluginManager().registerEvents(new PlayerQuitListener(), this);
-
-        try {
-            Class.forName("io.papermc.paper.threadedregions.RegionizedServer");
-            isFolia = true;
-        } catch (ClassNotFoundException ignored) {}
     }
 
     @Override
@@ -161,14 +149,34 @@ public final class ConnectFour extends JavaPlugin {
         }
     }
 
+    @Override
+    public void reloadConfig() {
+        super.reloadConfig();
+        File file = new File(getDataFolder(), "config.yml");
+        if (file.exists()) Utils.loadYaml(getConfig(), file);
+    }
+
+    @Override
+    public void saveConfig() {
+        try {
+            Utils.saveYaml(getConfig(), new File(getDataFolder(), "config.yml"));
+        } catch (IOException e) {
+            getLogger().log(Level.SEVERE, "Could not save config.yml", e);
+        }
+    }
+
+    private static void console(String key, String... placeholders) {
+        texter.console(LangManager.getStringPrefixed("console." + key, Utils.mapOf(placeholders)));
+    }
+
     private void setupEconomy() {
         if (getServer().getPluginManager().getPlugin("Vault") == null) {
-            texter.console("&cVault not found!");
+            console("vault_missing");
             return;
         }
         RegisteredServiceProvider<Economy> rsp = getServer().getServicesManager().getRegistration(Economy.class);
         if (rsp == null) {
-            texter.console("&cVault rsp error (economy)! &8No economy plugin found?");
+            console("economy_missing");
             return;
         }
         economy = rsp.getProvider();
@@ -192,32 +200,9 @@ public final class ConnectFour extends JavaPlugin {
 
         if (nmsver.startsWith("v1_8_") || nmsver.startsWith("v1_7_") || nmsver.startsWith("v1_9_") || nmsver.startsWith("v1_10_") || nmsver.startsWith("v1_11_")) {
             useOld = true;
-        } else if (nmsver.startsWith("v1_21_") || nmsver.startsWith("v1_22_")) {
-            if (nmsver.startsWith("v1_20_6")) isPaper = true;
-            try {
-                Class.forName("net.md_5.bungee.api.chat.BaseComponent");
-                useNew = true;
-            } catch (ClassNotFoundException ex) {
-                useNew = false;
-            }
         }
 
-        String version;
-        try {
-            String[] split = Bukkit.getServer().getVersion().split(" ");
-            version = split[0].split("-")[0];
-        } catch (Exception e) {
-            version = Bukkit.getServer().getVersion().split(" ")[0];
-        }
-
-        if (version.startsWith("1.21")) {
-            try {
-                Class.forName("com.destroystokyo.paper.PaperConfig");
-                isPaper = true;
-            } catch (ClassNotFoundException ex) {
-                isPaper = false;
-            }
-        }
+        isPaper = hasNativeAdventure();
 
         try {
             Class.forName("net.md_5.bungee.api.chat.TextComponent");
@@ -226,4 +211,15 @@ public final class ConnectFour extends JavaPlugin {
         }
     }
 
+    /** True if the server itself has Adventure with MiniMessage and click callbacks (Paper 1.19.4+ and forks). */
+    private static boolean hasNativeAdventure() {
+        ClassLoader server = Bukkit.class.getClassLoader();
+        try {
+            Class.forName("net.kyori.adventure.text.minimessage.MiniMessage", false, server);
+            Class.forName("net.kyori.adventure.text.event.ClickCallback", false, server);
+            return Class.forName("net.kyori.adventure.audience.Audience", false, server).isAssignableFrom(CommandSender.class);
+        } catch (ClassNotFoundException ex) {
+            return false;
+        }
+    }
 }

@@ -7,6 +7,7 @@ import net.kyori.adventure.text.Component;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.meta.ItemMeta;
 
 public class PaperAdapter {
 
@@ -48,7 +49,7 @@ public class PaperAdapter {
     }
 
     public static ItemStack setName(ItemStack item, String name) {
-        var meta = item.getItemMeta();
+        ItemMeta meta = item.getItemMeta();
         if (meta != null) {
             meta.displayName(ParseUtil.parseText(name));
             item.setItemMeta(meta);

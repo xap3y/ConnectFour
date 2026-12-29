@@ -18,7 +18,7 @@ Supports any bukkit platform from 1.8 up to 26.2
 </div>
 
 ## Support
-- Java version from 17
+- Java version from 8 (use the Java version your server needs)
 - 1.8.8-26.2 Spigot
 - 1.8.8-1.21 CraftBukkit (without clickable chat messages)
 - 1.8.8-26.2 PaperSpigot
@@ -43,6 +43,11 @@ Supports any bukkit platform from 1.8 up to 26.2
 `/c4 bet <player> <bet>` \
 `/c4 accept <player>` \
 `/c4 reject <player>` \
+`/c4 play` - Find an opponent who is also waiting \
+`/c4 computer [easy|normal|hard]` - Play against the computer \
+`/c4 toggle` - Turn invites on or off \
+`/c4 block <player>` \
+`/c4 unblock <player>` \
 `/c4 stats [player]` \
 `/c4 leaderboard` \
 `/c4 reload`

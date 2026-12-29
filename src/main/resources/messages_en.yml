@@ -34,13 +34,67 @@ game_lost_due_cancel: "{prefix}&cYou lost your &a{bet}$ &cbet because you cancel
 
 won_bet: "{prefix}&fYou won the bet! You received &a{pot}$ &ffrom the pot!"
 draw_pot: "{prefix}&fThe game ended in a draw! You received &a{bet}$ &ffrom the pot!"
-lost_bet: "{prefix}&cYou lost the bet! You lost your &a{bet}$ &c!"
+lost_bet: "{prefix}&cYou lost the bet! You lost your &a{bet}$&c!"
 
 max_bet: "{prefix}&cYou can't bet more than &a{max}$&c!"
 min_bet: "{prefix}&cYou can't bet less than &a{min}$&c!"
 
 # When one of the player exit out of game GUI
 game_closed: "{prefix}&cGame has been closed"
+
+no_permission: "{prefix}&cYou don't have permission to do this!"
+player_not_found: "{prefix}&cPlayer &e{input} &cwas not found!"
+invalid_argument: "{prefix}&cInvalid value: &e{input}"
+feature_disabled: "{prefix}&cThis feature is disabled!"
+betting_disabled: "{prefix}&cBetting is disabled!"
+
+opponent_left_refund: "{prefix}&cYour opponent left the game, bets were refunded."
+opponent_left_win: "{prefix}&aYour opponent left the game, you won the game!"
+
+rematch_request: "{prefix}&e{player} &awants a rematch! Click the emerald to play again."
+rematch_declined: "{prefix}&cYour opponent doesn't want a rematch."
+
+queue_joined: "{prefix}&aLooking for an opponent... &7Use &e/c4 play &7again to stop."
+queue_left: "{prefix}&cYou are no longer looking for an opponent."
+queue_found: "{prefix}&aOpponent found: &e{player}"
+
+invites_on: "{prefix}&aOther players can invite you again."
+invites_off: "{prefix}&cOther players can no longer invite you."
+invites_not_accepted: "{prefix}&e{player} &cdoesn't accept invites!"
+invite_cooldown: "{prefix}&cYou can invite &e{player} &cagain in &e{seconds} &cseconds!"
+player_blocked: "{prefix}&aYou blocked &e{player}"
+player_unblocked: "{prefix}&aYou unblocked &e{player}"
+already_blocked: "{prefix}&cYou already blocked &e{player}"
+not_blocked: "{prefix}&cYou have not blocked &e{player}"
+block_self_err: "{prefix}&cYou can't block yourself!"
+
+computer:
+    name: "Computer ({difficulty})"
+    # Names only, the command always uses easy, normal and hard
+    difficulty:
+        easy: "easy"
+        normal: "normal"
+        hard: "hard"
+
+# Names of command arguments in the help
+arguments:
+    player: "player"
+    amount: "amount"
+    difficulty: "difficulty"
+
+# Messages in the server console
+console:
+    update_latest: "&aYou are running the latest version of Connect Four! &7(&2{version}&7)"
+    update_available: "&eThere is a new version available! &7(&4{version} &9-> &2{latest}&7)"
+    update_download: "&fDownload it at: &bhttps://modrinth.com/plugin/connectfour"
+    update_failed: "&cCould not check for updates!"
+    vault_missing: "&cVault not found!"
+    economy_missing: "&cNo economy plugin found!"
+    language_missing: "&cLanguage &e{lang} &cnot found! Using &een"
+    save_failed: "&cCould not save data of &e{player}&c!"
+    migration_start: "&eOld storage.json file found, moving its data to data.yml..."
+    migration_done: "&aThe data was moved successfully!"
+    migration_failed: "&cThe data could not be moved! See the console for details."
 
 leaderboard:
 
@@ -65,6 +119,11 @@ gui:
     red: "&cRed"
     draw: "&6&lDRAW"
     win: "&a&lWIN"
+    # {winner} is the text below
+    winner_top: "&a&l▼&6&l▼ {winner} &a&l▼&6&l▼"
+    winner_bottom: "&a&l▲&6&l▲ {winner} &a&l▲&6&l▲"
+    win_border: "&a&l►"
+    time_left: "&cTime left: &f{seconds}"
     winner: "&e&lWINNER"
 
     border_item_lore:
@@ -78,12 +137,29 @@ gui:
             - " "
             - "&7&l| &7Color: {color}"
 
+    # Button after the game
+    rematch:
+        name: "&a&lREMATCH"
+        lore:
+            - " "
+            - "&7&l| &fClick to play again"
+            - "&7&l| &fReady: &a{ready}&7/&a{needed}"
+        bet_lore:
+            - "&7&l| &fEach player bets &a{bet}$ &fagain"
+
     pot:
+        # Added to the menu title if there is a bet
+        title: " &7(&fPOT: &a{pot}$&7)"
         name: "&6&lPot: &a{pot}$"
         lore:
             - " "
             - "&7&l| &fEach player bet: &a{bet}$"
 invite:
+
+    # Shown if there is a bet
+    bet_info: "  &7(Bet: &a{bet}$&7)"
+    bet_hover: "&7Bet: &a{bet}$ &7| Pot: &e{pot}"
+
     # Modify this if you are running CraftBukkit platform
     bukkit_invite: "&aYou have been invited to a game by &e{player}&7. Type &a/c4 accept {player} &7to accept or &c/c4 reject {player} &7to reject"
 
@@ -118,6 +194,12 @@ help:
         stats: "View stats"
         leaderboard: "View leaderboard"
         invite: "Invite a player"
+        bet: "Play for money"
+        play: "Find an opponent"
+        computer: "Play against the computer"
+        toggle: "Turn invites on or off"
+        block: "Block invites from a player"
+        unblock: "Unblock a player"
         accept: "Accept an invite"
         reject: "Reject an invite"
         reload: "Reload the config"

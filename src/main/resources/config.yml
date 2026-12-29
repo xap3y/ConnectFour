@@ -50,3 +50,24 @@ winRewards:
 bets:
     min: 0
     max: 1000000
+
+# Button for a new game, shown to both players when a game ends
+rematch:
+    enabled: true
+    # How long the menu stays open after the game (in seconds)
+    timeout: 15
+
+# Lets players turn off invites (/c4 toggle) and block single players (/c4 block)
+inviteBlocking:
+    enabled: true
+    # How long a player has to wait to invite somebody who rejected the invite (in seconds)
+    cooldown: 30
+
+# Games against the computer (/c4 computer [easy|normal|hard])
+# They have no bets and no rewards and do not count in stats
+computer:
+    enabled: true
+
+# Finds an opponent who is also waiting (/c4 play)
+queue:
+    enabled: true

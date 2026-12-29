@@ -1,117 +1,69 @@
 package eu.xap3y.connectfour.manager;
 
 import eu.xap3y.connectfour.ConnectFour;
+import eu.xap3y.connectfour.util.Utils;
+import eu.xap3y.connectfour.util.YamlUpdater;
 import org.bukkit.configuration.file.YamlConfiguration;
 
 import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.*;
+import java.util.logging.Level;
 
 public class LangManager {
 
     private static YamlConfiguration lang;
-    private static final Set<String> defaults = new HashSet<>(Arrays.asList("cz", "en"));
-
-    private static final Map<String, String> checkStrings = new HashMap<>() {{
-        put("not_enough_money", "{prefix}&cYou don't have enough money to start the game!");
-        put("invite_accept_no_money_target", "{prefix}&c{player} doesn't have enough money to start the game!");
-        put("invite_accept_bet_withdraw", "{prefix}&a{bet}$ &fhas been withdrawn from your balance for the bet!");
-        put("gui.pot.name", "&6&lPot: &a{pot}$");
-        put("game_refund_other_cancel", "{prefix}&fThe opponent has cancelled the game. You got the pot of &a{bet}$&f!");
-        put("game_refund_cancel", "{prefix}&fGame has been cancelled. &a{bet}$ &fhas been refunded to your balance!");
-        put("game_lost_due_cancel", "{prefix}&cYou lost your &a{bet}$ &cbet because you cancelled the game!");
-        put("won_bet", "{prefix}&fYou won the bet! You received &a{pot}$ &ffrom the pot!");
-        put("draw_pot", "{prefix}&fThe game ended in a draw! You received &a{bet}$ &ffrom the pot!");
-        put("lost_bet", "{prefix}&cYou lost the bet! You lost your &a{bet}$ &cbet!");
-        put("max_bet", "{prefix}&cYou can't bet more than &a{max}$&c!");
-        put("min_bet", "{prefix}&cYou can't bet less than &a{min}$&c!");
-    }};
-
-    private static final Map<String, List<String>> checkStringsList = new HashMap<>() {{
-        put("gui.pot.lore", Arrays.asList(
-                " ",
-                "&7&l| &fEach player bet: &a{bet}$"
-        ));
-    }};
+    private static final List<String> bundled = Arrays.asList("en", "cz");
 
     public static String prefix = "";
 
-    public static void checkDefaults() {
-        for (String d : defaults) checkFile(d);
-
-        for (String d : defaults) {
-            File file = new File(ConnectFour.getInstance().getDataFolder(), "lang/messages_" + d + ".yml");
-            YamlConfiguration config = YamlConfiguration.loadConfiguration(file);
-            boolean changed = false;
-            for (Map.Entry<String, String> entry : checkStrings.entrySet()) {
-                if (config.getString(entry.getKey()) == null) {
-                    config.set(entry.getKey(), entry.getValue());
-                    changed = true;
-                }
-            }
-            if (changed) {
-                try {
-                    config.save(file);
-                } catch (IOException ignored) { }
-            }
-        }
-
-        checkDefaultsLists();
-    }
-
-    public static void checkDefaultsLists() {
-        for (String d : defaults) checkFile(d);
-
-        for (String d : defaults) {
-            File file = new File(ConnectFour.getInstance().getDataFolder(), "lang/messages_" + d + ".yml");
-            YamlConfiguration config = YamlConfiguration.loadConfiguration(file);
-            boolean changed = false;
-            for (Map.Entry<String, List<String>> entry : checkStringsList.entrySet()) {
-                if (config.getStringList(entry.getKey()).isEmpty()) {
-                    config.set(entry.getKey(), entry.getValue());
-                    changed = true;
-                }
-            }
-            if (changed) {
-                try {
-                    config.save(file);
-                } catch (IOException ignored) { }
-            }
-        }
-
-        reload();
-    }
-
     public static void reload() {
-        for (String d : defaults) checkFile(d);
+        for (String code : bundled) checkFile(code);
 
-        String langCode = ConnectFour.language;
-        File file = new File(ConnectFour.getInstance().getDataFolder(), "lang/messages_" + langCode + ".yml");
-
-        if (!file.exists() && !defaults.contains(langCode)) {
-            ConnectFour.getTexter().console("&cLanguage &e" + langCode + " &cnot found! Falling back to &een &clanguage");
-            lang = YamlConfiguration.loadConfiguration(new File(ConnectFour.getInstance().getDataFolder(), "lang/messages_en.yml"));
+        File file = file(ConnectFour.language);
+        if (!file.exists()) {
+            lang = Utils.loadYaml(file("en"));
+            ConnectFour.getTexter().console(getStringPrefixed("console.language_missing", Utils.mapOf("lang", ConnectFour.language)));
             return;
-        } else if (file.exists()) {
-            lang = YamlConfiguration.loadConfiguration(file);
         }
+        // Own translations get new texts in English
+        if (!bundled.contains(ConnectFour.language)) addNewTexts(file, "en");
+        lang = Utils.loadYaml(file);
     }
 
     private static void checkFile(String code) {
+        File file = file(code);
         try {
-            File file = new File(ConnectFour.getInstance().getDataFolder(), "lang/messages_" + code + ".yml");
             if (!file.exists()) {
-                File parent = file.getParentFile();
-                if (parent != null && !parent.exists()) parent.mkdirs();
-                file.createNewFile();
-                try (InputStream in = ConnectFour.getInstance().getResource("messages_" + code + ".yml")) {
-                    if (in != null) {
-                        try (OutputStream out = new FileOutputStream(file)) {
-                            in.transferTo(out);
-                        }
-                    }
-                }
+                file.getParentFile().mkdirs();
+                Files.write(file.toPath(), Utils.readResource("messages_" + code + ".yml").getBytes(StandardCharsets.UTF_8));
             }
-        } catch (IOException ignored) { }
+        } catch (IOException e) {
+            ConnectFour.getInstance().getLogger().log(Level.SEVERE, "Cannot create " + file, e);
+            return;
+        }
+        addNewTexts(file, code);
+    }
+
+    private static void addNewTexts(File file, String bundledCode) {
+        // The files tell the owner to remove a header or footer that is not wanted
+        YamlUpdater.update(file, Utils.readResource("messages_" + bundledCode + ".yml"),
+                key -> key.endsWith(".header") || key.endsWith(".footer"));
+    }
+
+    private static File file(String code) {
+        return new File(ConnectFour.getInstance().getDataFolder(), "lang/messages_" + code + ".yml");
+    }
+
+    /** Translates argument names: /c4 bet &lt;player&gt; &lt;amount&gt; */
+    public static String usage(String command) {
+        for (String argument : Arrays.asList("player", "amount", "difficulty")) {
+            String name = getString("arguments." + argument);
+            if (name == null) continue;
+            command = command.replace("<" + argument + ">", "<" + name + ">").replace("[" + argument + "]", "[" + name + "]");
+        }
+        return command;
     }
 
     public static boolean getBool(String path) {

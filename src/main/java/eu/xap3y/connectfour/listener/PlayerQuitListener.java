@@ -13,6 +13,15 @@ public class PlayerQuitListener implements Listener {
 
         Player player = event.getPlayer();
 
-        ConnectFour.getGameManager().cancelGame(player, !event.getReason().equals(PlayerQuitEvent.QuitReason.DISCONNECTED));
+        ConnectFour.getInviteManager().cancelInvites(player);
+        ConnectFour.getGameManager().cancelGame(player, !leftOnPurpose(event));
+    }
+
+    private static boolean leftOnPurpose(PlayerQuitEvent event) {
+        try {
+            return event.getReason() == PlayerQuitEvent.QuitReason.DISCONNECTED;
+        } catch (NoSuchMethodError e) {
+            return true; // Spigot and old Paper do not tell the reason
+        }
     }
 }

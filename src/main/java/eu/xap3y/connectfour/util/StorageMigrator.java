@@ -9,10 +9,10 @@ import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.YamlConfiguration;
 
 import java.io.File;
-import java.io.FileReader;
-import java.io.FileWriter;
+import java.io.Reader;
 import java.lang.reflect.Type;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -50,7 +50,7 @@ public final class StorageMigrator {
             return false;
         }
 
-        try (FileReader reader = new FileReader(jsonFile, StandardCharsets.UTF_8)) {
+        try (Reader reader = Files.newBufferedReader(jsonFile.toPath(), StandardCharsets.UTF_8)) {
             // Parse StorageModel { players: List<PlayerStatModel> }
             Gson gson = new Gson();
             Type type = new TypeToken<StorageModel>(){}.getType();
@@ -96,10 +96,7 @@ public final class StorageMigrator {
                 File bak = new File(dataFolder, "storage.json.bak");
                 if (bak.exists()) bak.delete();
                 if (!jsonFile.renameTo(bak)) {
-                    try (FileReader fr = new FileReader(jsonFile, StandardCharsets.UTF_8);
-                         FileWriter fw = new FileWriter(bak, StandardCharsets.UTF_8)) {
-                        fr.transferTo(fw);
-                    }
+                    Files.copy(jsonFile.toPath(), bak.toPath());
                 }
             }
 
